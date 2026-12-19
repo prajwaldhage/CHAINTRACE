@@ -110,6 +110,7 @@ export function Importer({ busy, source, manifest, onChange, onBusy }: Props) {
         name = input.name;
         kind = zip ? "ZIP" : "Manifest";
         raw = zip ? await readZip(input) : [input];
+        count = raw.length;
       }
       signal.throwIfAborted();
       const files = kind === "Manifest" ? raw : sorted(raw);
@@ -269,6 +270,35 @@ export function Importer({ busy, source, manifest, onChange, onBusy }: Props) {
           <button type="button" onClick={stop}>
             Cancel
           </button>
+        </div>
+      )}
+      {source && (
+        <div className="selection">
+          <div className="line">
+            <b>{manifest ? "Ready to import" : "Choose a smaller manifest"}</b>
+            <button type="button" disabled={busy} onClick={() => { fail(""); onChange(); }}>
+              Clear
+            </button>
+          </div>
+          <small>{source.kind} | {source.name} | {source.count} entries checked</small>
+          {source.files.length > 1 && (
+            <label>
+              Choose manifest
+              <select
+                disabled={busy}
+                value={manifest ? source.files.indexOf(manifest) : ""}
+                onChange={(event) => choose(source, source.files[Number(event.target.value)])}
+              >
+                {!manifest && <option value="" disabled>Select a file</option>}
+                {source.files.map((file, index) => (
+                  <option key={index} value={index} disabled={file.size > maxManifest}>
+                    {file.webkitRelativePath || file.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {manifest && <div role="status">{manifest.webkitRelativePath || manifest.name}</div>}
         </div>
       )}
       {error && <p role="alert">{error}</p>}

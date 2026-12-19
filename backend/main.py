@@ -1,11 +1,13 @@
 """CHAINTRACE FastAPI Application"""
 
+import asyncio
+import logging
 import json
 import os
 import sqlite3
 from base64 import b64encode
-from contextlib import contextmanager
-from datetime import UTC, datetime
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from typing import Literal
@@ -17,16 +19,31 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import database
 from .engine import review
 from .evidence import ROOT, compare_tests, demo, digest, export, keypair, signed, verify
 from .inventory import advisories, parse_manifest
 
-app = FastAPI(title="ChainTrace", version="2.0")
+@asynccontextmanager
+async def lifespan(app):
+    with db():
+        pass
+    stop = asyncio.Event()
+    worker = asyncio.create_task(hourly_loop(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await worker
+
+
+app = FastAPI(title="ChainTrace", version="2.0", lifespan=lifespan)
 LAN_NETWORKS = tuple(
     IPv4Network(cidr)
     for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
 )
-DATA = Path(
+DATA = database.ROOT
+LEGACY = Path(
     os.getenv(
         "CHAINTRACE_DATA", Path(os.getenv("LOCALAPPDATA", ROOT)) / "ChainTraceLocal"
     )
@@ -91,18 +108,15 @@ async def limits(request: Request, call_next):
     return response
 
 
-@contextmanager
 def db():
-    DATA.mkdir(exist_ok=True, parents=True)
-    con = sqlite3.connect(DATA / "workspace.db")
-    try:
-        with con:
-            con.execute(
-                "CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, created TEXT, body TEXT)"
-            )
-            yield con
-    finally:
-        con.close()
+    legacy = LEGACY / "workspace.db" if DATA == database.ROOT else None
+    return database.connect(DATA, legacy)
+
+
+def signing_key():
+    directory = LEGACY if DATA == database.ROOT else DATA
+    directory.mkdir(exist_ok=True, parents=True)
+    return keypair(directory / "workspace.key")
 
 
 def load(sid):
@@ -132,26 +146,48 @@ def compile_review(payload):
     )
 
 
-def persist(payload):
+def persist(payload, expected_id=None):
     data = compile_review(payload)
     with db() as conn:
-        conn.execute(
-            "INSERT OR IGNORE INTO scans VALUES (?,?,?)",
-            (data["id"], data["created"], json.dumps(data)),
-        )
+        if expected_id and data["source"] == "OSV":
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute("""
+                SELECT r.scan_id FROM revisions r JOIN scans s ON r.scan_id=s.id
+                WHERE r.source='OSV' AND r.project=? AND r.revision=?
+                AND json_extract(s.body,'$.manifestName')=?
+                ORDER BY r.revision_id DESC LIMIT 1
+            """, (data["head"]["project"], data["head"]["commit"], data["manifestName"])).fetchone()
+            if current and current[0] != expected_id:
+                raise HTTPException(409, "A newer scan exists. Open the latest revision to review it.")
+        database.store(conn, data)
     return load(data["id"])
+
+
+@app.get("/api/revisions")
+def revisions():
+    with db() as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("""
+            SELECT revision_id AS revisionId, scan_id AS id, created, project,
+                   revision AS "commit", base_revision AS baseRevision, gate, total,
+                   scan_status AS scanStatus, scan_description AS scanDescription,
+                   unknown_count AS unknownCount, exposed_count AS exposedCount,
+                   reachable_count AS reachableCount, dormant_count AS dormantCount,
+                   fixed_count AS fixedCount, component_count AS componentCount, source
+            FROM revisions ORDER BY revision_id DESC
+        """)
+        return [dict(row) for row in rows]
 
 
 @app.get("/api/scans")
 def history():
-    with db() as conn:
-        rows = conn.execute(
-            "SELECT id,created,json_extract(body,'$.report.project'),json_extract(body,'$.report.head'),json_extract(body,'$.report.gate'),json_array_length(body,'$.report.rows'),COALESCE(json_extract(body,'$.scanStatus'),CASE WHEN json_extract(body,'$.source')='Inventory' THEN 'not_scanned' END) FROM scans ORDER BY created DESC"
-        )
-        return [
-            dict(zip(("id", "created", "project", "commit", "gate", "total", "scanStatus"), r))
-            for r in rows
-        ]
+    seen = set()
+    result = []
+    for item in revisions():
+        if item["id"] not in seen:
+            seen.add(item["id"])
+            result.append(item)
+    return result
 
 
 @app.get("/api/scans/{sid}")
@@ -167,6 +203,7 @@ def compare(body: dict):
         "source": "Imported evidence",
     }
     if body.get("text"):
+        payload["manifestName"] = Path(body["filename"]).name
         payload.update(parse_manifest(body["filename"], body["text"]))
     return persist(payload)
 
@@ -179,6 +216,10 @@ def scan(body: dict):
 
 @app.post("/api/scans/{sid}/rescan")
 def rescan(sid: str):
+    return refresh_inventory(sid)
+
+
+def refresh_inventory(sid, scheduled=False):
     previous = load(sid)
     if previous["source"] not in ("Inventory", "OSV"):
         raise HTTPException(400, "Select a saved inventory")
@@ -186,12 +227,13 @@ def rescan(sid: str):
     info["notes"] = info["notes"][:previous.get("inventoryNoteCount", -1)]
     return save_inventory(info, dict(filename=previous["manifestName"], online=True,
                                      project=previous["head"]["project"],
-                                     commit=previous["head"]["commit"]), previous["base"])
+                                     commit=previous["head"]["commit"]), previous["base"],
+                          previous.get("reviews", {}), sid if scheduled else None)
 
 
-def save_inventory(info, body, baseline=None):
+def save_inventory(info, body, baseline=None, reviews=None, expected_id=None):
     info["inventoryNoteCount"] = len(info["notes"])
-    online = body.get("online") is True
+    online = body.get("online", True) is True
     pinned = [c for c in info["bom"]["components"] if c.get("version")]
     if online and not pinned:
         info["notes"].append(
@@ -208,13 +250,20 @@ def save_inventory(info, body, baseline=None):
             if result["truncated"]:
                 status = "partial"
                 info["notes"].append("Only 50 advisory details checked. Additional IDs are unverified.")
-            info["notes"].append("OSV checked exact versions only. Application reachability is unknown.")
+            info["notes"].append("OSV checks exact versions. Reachability requires separate evidence.")
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             status = "failed"
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             info["notes"].append(f"OSV scan failed ({reason}). Retry the scan.")
     else:
         info["notes"].append("Offline inventory. No advisory lookup was performed.")
+    if reviews:
+        info["reviews"] = reviews
+        for item in findings:
+            verdict = reviews.get(finding_key(item))
+            if verdict:
+                item["status"] = verdict["status"]
+                item["path"].append(verdict["evidence"])
     info["scanStatus"] = status
     head = {"project": body["project"], "commit": body["commit"], "findings": findings}
     base = {"project": head["project"], "commit": "No baseline", "findings": []}
@@ -223,8 +272,99 @@ def save_inventory(info, body, baseline=None):
     if baseline is not None:
         base = baseline
     return persist(
-        dict(base=base, head=head, source="OSV" if online else "Inventory", manifestName=Path(body["filename"]).name, **info)
+        dict(base=base, head=head, source="OSV" if online else "Inventory", manifestName=Path(body["filename"]).name, **info),
+        expected_id=expected_id,
     )
+
+
+def finding_key(row):
+    return digest([row["name"], row["version"], row["id"]])
+
+
+class ReviewRequest(BaseModel):
+    ids: list[int] = Field(min_length=1)
+    status: Literal["reachable", "exposed", "dormant", "fixed"]
+    evidence: str = Field(min_length=1, max_length=2000)
+
+
+@app.post("/api/scans/{sid}/categorize")
+def categorize(sid: str, body: ReviewRequest):
+    if sid == "demo" or not body.evidence.strip():
+        raise HTTPException(422, "Select a saved scan and supply evidence.")
+    data = load(sid)
+    rows = data["report"]["rows"]
+    selected = set()
+    for index in body.ids:
+        if not 0 <= index < len(rows) or rows[index]["status"] != "unknown":
+            raise HTTPException(409, "Select only unknown findings in this revision.")
+        selected.add(finding_key(rows[index]))
+    evidence = "Reviewer evidence: " + body.evidence.strip()
+    for item in data["head"]["findings"]:
+        key = finding_key(item)
+        if key in selected:
+            item["status"] = body.status
+            item["path"].append(evidence)
+            data.setdefault("reviews", {})[key] = dict(status=body.status, evidence=evidence)
+    for field in ("id", "created", "report", "engine"):
+        data.pop(field)
+    data["reviewOf"] = sid
+    return persist(data, expected_id=sid)
+
+
+def schedules():
+    # Only OSV inventories participate. A review never postpones an OSV check.
+    with db() as conn:
+        rows = conn.execute("""
+            SELECT s.id, r.created, r.project, r.revision, r.scan_status,
+                   json_extract(s.body,'$.manifestName'), json_extract(s.body,'$.reviewOf')
+            FROM revisions r JOIN scans s ON s.id=r.scan_id
+            WHERE r.revision_id IN (
+                SELECT max(revision_id) FROM revisions WHERE source='OSV' GROUP BY scan_id
+            ) ORDER BY r.revision_id DESC
+        """).fetchall()
+    latest = {}
+    for sid, created, project, commit, status, filename, review_of in rows:
+        key = (project, commit, filename)
+        item = latest.setdefault(key, dict(id=sid, status=status, track=digest(key)))
+        if not review_of and "due" not in item:
+            item["due"] = datetime.fromisoformat(created) + timedelta(hours=1)
+    return [item for item in latest.values() if "due" in item]
+
+
+checking = set()
+
+
+@app.get("/api/live")
+def live():
+    items = schedules()
+    now = datetime.now(UTC)
+    return dict(now=now, jobs=[dict(**item, checking=item["id"] in checking) for item in items])
+
+
+def run_due(now):
+    for item in schedules():
+        sid = item["id"]
+        if item["due"] > now or sid in checking:
+            continue
+        checking.add(sid)
+        try:
+            refresh_inventory(sid, scheduled=True)
+        except Exception:
+            logging.exception("Hourly OSV check failed for %s", sid)
+        finally:
+            checking.discard(sid)
+
+
+async def hourly_loop(stop):
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(run_due, datetime.now(UTC))
+        except Exception:
+            logging.exception("Could not read hourly OSV schedule")
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=10)
+        except TimeoutError:
+            pass
 
 
 @app.get("/api/scans/{sid}/{section}")
@@ -242,7 +382,7 @@ def section(sid: str, section: str):
             if r["status"] in ("reachable", "exposed") and data["source"] != "OSV"
         ]
     if section == "passport":
-        return signed(data, keypair(DATA / "workspace.key"))
+        return signed(data, signing_key())
     if section in ("vex", "sarif"):
         return export(data, section)
     raise HTTPException(404, "Unknown export")
@@ -251,7 +391,7 @@ def section(sid: str, section: str):
 @app.post("/api/verify")
 def check(body: dict):
     trusted = b64encode(
-        keypair(DATA / "workspace.key").public_key().public_bytes_raw()
+        signing_key().public_key().public_bytes_raw()
     ).decode()
     verify(body, trusted)
     return {"valid": True}

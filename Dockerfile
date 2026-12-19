@@ -11,7 +11,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && mkdir /data && chown 10001:10001 /data
 COPY base.json head.json ./
-COPY backend/ backend/
+COPY --chown=10001:10001 backend/ backend/
+RUN chown 10001:10001 backend
 COPY examples/ examples/
 COPY --from=web /app/frontend/out frontend/out
 ENV CHAINTRACE_DATA=/data PYTHONDONTWRITEBYTECODE=1

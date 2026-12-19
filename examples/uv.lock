@@ -1,0 +1,25 @@
+version = 1
+[[package]]
+name = "demo-store"
+version = "0.1.0"
+dependencies = [{ name = "orbit-parser" },{ name = "ember-view" }]
+[[package]]
+name = "orbit-parser"
+version = "1.0.0"
+dependencies = [{name = "atlas-kit"}]
+[[package]]
+name = "atlas-kit"
+version = "1.4.0"
+[[package]]
+name = "ember-view"
+version = "1.1.0"
+dependencies = [{name = "quill-cache"},{name = "prism-utils"}]
+[[package]]
+name = "quill-cache"
+version = "1.2.0"
+[[package]]
+name = "prism-utils"
+version = "1.3.0"
+[[package]]
+name = "nova-store"
+version = "1.5.0"

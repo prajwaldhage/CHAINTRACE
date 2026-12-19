@@ -40,6 +40,11 @@ export type Scan = {
   };
 };
 export type Entry = {
+  revisionId: number;
+  scanDescription: string;
+  unknownCount: number;
+  exposedCount: number;
+  componentCount: number;
   id: string;
   project: string;
   gate: string;

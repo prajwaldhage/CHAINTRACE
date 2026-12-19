@@ -44,7 +44,7 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(result["scanStatus"], "failed")
 
     def test_rescan(self):
-        inventory = self.client.post("/api/scan", json=self.body).json()
+        inventory = self.client.post("/api/scan", json=dict(self.body, online=False)).json()
         self.assertEqual(inventory["scanStatus"], "not_scanned")
         ids = ["GHSA-68rp-wp8r-4726", "PYSEC-2026-2151"]
 

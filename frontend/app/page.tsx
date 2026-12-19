@@ -39,6 +39,7 @@ import {
   type Row,
   type Report,
 } from "./model";
+import { LiveStatus, FindingReview } from "./live";
 import { Guide } from "./guide";
 import { Button } from "./button";
 
@@ -114,7 +115,7 @@ export default function Workspace() {
   const [project, projectName] = useState(""),
     [commit, revision] = useState(""),
     [manifest, file] = useState<Manifest>(),
-    [online, connect] = useState(false),
+    [scanning, setScanning] = useState(false),
     [baseline, prior] = useState("");
   const [base, a] = useState<File>(),
     [head, b] = useState<File>(),
@@ -133,7 +134,6 @@ export default function Workspace() {
   function clearManifest() {
     file(undefined);
     setSource(undefined);
-    connect(false);
     prior("");
   }
   function changeSource(next?: Source, selected?: Manifest) {
@@ -154,18 +154,36 @@ export default function Workspace() {
     setSource(next);
     file(selected);
     if (selected) {
-      projectName((prev) =>
-        !prev.trim() || prev === suggested(source) ? suggested(next) : prev,
-      );
-      revision((prev) =>
-        !prev.trim() || prev.startsWith("local-")
-          ? "local-" +
-            new Date(selected.lastModified || Date.now())
-              .toISOString()
-              .slice(0, 19)
-              .replaceAll(":", "-")
-          : prev,
-      );
+      const name = !project.trim() || project === suggested(source) ? suggested(next) : project.trim();
+      const revisionName = !commit.trim() || commit.startsWith("local-")
+        ? "local-" + new Date(selected.lastModified || Date.now()).toISOString().slice(0,19).replaceAll(":", "-")
+        : commit.trim();
+      projectName(name);
+      revision(revisionName);
+      void scanUpload(selected, name, revisionName, next === source ? baseline : "");
+    }
+  }
+
+  async function scanUpload(selected: Manifest, name: string, revisionName: string, baseId: string) {
+    setScanning(true);
+    try {
+      await run(async () => {
+        const scan: Scan = await api("scan", {
+          filename: selected.name.toLowerCase(), text: await selected.text(),
+          project: name, commit: revisionName, baseline: baseId, online: true,
+        });
+        set(scan);
+        select(0);
+        choose("all");
+        result(undefined);
+        const size = scan.bom?.components.length ?? 0;
+        tell("Inventory saved. " + size + (size === 1 ? " package imported. " : " packages imported. ") +
+          scanSummary(scan.scanStatus!, scan.report.rows.length) + ". " +
+          (scan.notes?.filter(n => /skipped|failed/i.test(n)).join(" ") || ""));
+        await refresh();
+      });
+    } finally {
+      setScanning(false);
     }
   }
   function navigate(index: number) {
@@ -201,7 +219,6 @@ export default function Workspace() {
     clearManifest();
     projectName("");
     revision("");
-    connect(false);
     prior("");
     a(undefined);
     b(undefined);
@@ -220,7 +237,7 @@ export default function Workspace() {
     if (status === "partial") return "Partial scan: " + total + " matches";
     return total ? total + " OSV " + (total === 1 ? "finding" : "findings") : "No known vulnerabilities found";
   }
-  const refresh = async () => setHistory(await api("scans"));
+  const refresh = async () => setHistory(await api("revisions"));
   useEffect(() => {
     function sync() {
       go(
@@ -230,7 +247,7 @@ export default function Workspace() {
     sync();
     window.addEventListener("hashchange", sync);
     run(async () => {
-      const list = await api("scans");
+      const list = await api("revisions");
       setHistory(list);
       if (list.length) load(await api("scans/" + list[0].id));
       else if (
@@ -283,33 +300,19 @@ export default function Workspace() {
     ) || [];
   const start = bundled.find((f) => f.name.toLowerCase() === "base.json");
   const end = bundled.find((f) => f.name.toLowerCase() === "head.json");
-  async function submit(snap: boolean, attached = false) {
+  async function submit(attached = false) {
     await run(async () => {
       if (attached && (!start || !end || start.size + end.size > 4000000))
         throw Error("Choose two reports with a combined size under 4 MB.");
       const shared = manifest
         ? { filename: manifest.name.toLowerCase(), text: await manifest.text() }
         : {};
-      const scan = snap
-        ? await api("compare-commits", {
-            ...shared,
-            base: JSON.parse(await (attached ? start! : base!).text()),
-            head: JSON.parse(await (attached ? end! : head!).text()),
-          })
-        : await api("scan", {
-            ...shared,
-            project: project.trim(),
-            commit: commit.trim(),
-            online,
-            baseline,
-          });
+      const scan = await api("compare-commits", {
+        ...shared,
+        base: JSON.parse(await (attached ? start! : base!).text()),
+        head: JSON.parse(await (attached ? end! : head!).text()),
+      });
       load(scan);
-      if (!snap)
-        tell(
-          "Inventory saved. " +
-            scan.bom.components.length +
-            " packages imported. Open ChainMap to explore them.",
-        );
       navigate(0);
       await refresh();
     });
@@ -484,6 +487,13 @@ export default function Workspace() {
           <ChevronRight />
           <code>{r.head}</code>
           <span className="source">{data.source}</span>
+          <LiveStatus scanId={data.id} scanning={scanning} onUpdate={next => {
+            if (busy || reading) return;
+            set(next);
+            select(0);
+            choose("all");
+            void refresh().catch(() => fail("Local server unavailable"));
+          }}/>
         </header>
         <main>
           <div className="line title">
@@ -499,12 +509,15 @@ export default function Workspace() {
               New review
             </Button>
           </div>
-          {busy && <p role="status">Processing evidence…</p>}
+          {scanning && <p role="status">Checking exact versions with OSV...</p>}
+          {busy && !scanning && <p role="status">Processing evidence…</p>}
           {error && <p role="alert">{error}</p>}
           {notice && (
             <p className="success">
               {notice}{" "}
-              {tab === 0 && data.bom && (
+              {tab === 1 && data.bom ? (
+                <button onClick={() => navigate(0)}>View scan results</button>
+              ) : tab === 0 && data.bom && (
                 <button onClick={() => navigate(2)}>
                   View ChainMap &rarr;
                 </button>
@@ -548,8 +561,7 @@ export default function Workspace() {
                 <p>1. Select a local project and choose its dependency file.</p>
                 <p>2. Build the inventory and explore packages in ChainMap.</p>
                 <p>
-                  3. Compare release evidence or opt in to OSV for versioned
-                  packages.
+                  3. OSV checks exact versions at upload and hourly.
                 </p>
               </article>
             </>
@@ -560,13 +572,13 @@ export default function Workspace() {
                 <article aria-live="polite">
                   <h2>{scanSummary(data.scanStatus, rows.length)}</h2>
                   <p>Scanning sends exact package names and versions to OSV. It cannot determine reachability.</p>
-                  <Button disabled={busy || !data.bom?.components.some(c => c.version)}
+                  {data.source === "Inventory" && data.bom?.components.some(c => c.version) && <Button disabled={busy}
                     onClick={() => run(async () => {
                       load(await api("scans/" + data.id + "/rescan", {}));
                       await refresh();
                     })}>
-                    {busy ? "Checking OSV..." : "Rescan with OSV"}
-                  </Button>
+                    Enable hourly OSV checks
+                  </Button>}
                 </article>
               )}
               <section className="hero">
@@ -629,6 +641,16 @@ export default function Workspace() {
               {detail}
             </div>
           )}
+          {(tab === 0 || tab === 3) && data !== empty && (
+            <FindingReview key={data.id} scan={data} busy={busy} save={body => run(async () => {
+              const saved = await api("scans/" + data.id + "/categorize", body);
+              set(saved);
+              select(0);
+              choose("all");
+              tell("Review saved as a new revision.");
+              await refresh();
+            })}/>
+          )}
           {tab === 1 && (
             <>
               <div className="split">
@@ -649,6 +671,7 @@ export default function Workspace() {
                       </button>
                     </div>
                   )}
+                  <p>Uploads automatically send exact package names and versions to OSV now and hourly. Source files stay local.</p>
                   <Importer
                     busy={busy || reading}
                     source={source}
@@ -692,33 +715,18 @@ export default function Workspace() {
                       {history
                         .filter((h) => h.project === project)
                         .map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.commit}
+                          <option key={h.revisionId} value={h.id}>
+                            {h.commit} (#{h.revisionId})
                           </option>
                         ))}
                     </select>
                   </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={online}
-                      onChange={(e) => connect(e.target.checked)}
-                    />{" "}
-                    Send package names and versions to OSV for public advisory
-                    matches.
-                  </label>
-                  <Button
-                    disabled={
-                      busy ||
-                      reading ||
-                      !manifest ||
-                      !project.trim() ||
-                      !commit.trim()
-                    }
-                    onClick={() => submit(false)}
-                  >
-                    {online ? "Build inventory and scan with OSV" : "Build inventory"}
-                  </Button>
+                  {manifest && (
+                    <Button disabled={busy || reading || !project.trim() || !commit.trim()}
+                      onClick={() => scanUpload(manifest, project.trim(), commit.trim(), baseline)}>
+                      Apply revision settings
+                    </Button>
+                  )}
                   {manifest && (!project.trim() || !commit.trim()) && (
                     <p>Enter both project and revision to continue.</p>
                   )}
@@ -735,7 +743,7 @@ export default function Workspace() {
                       </p>
                       <Button
                         disabled={busy || reading}
-                        onClick={() => submit(true, true)}
+                        onClick={() => submit(true)}
                       >
                         Compare bundled revisions
                       </Button>
@@ -785,7 +793,7 @@ export default function Workspace() {
                   )}
                   <Button
                     disabled={busy || reading || !base || !head}
-                    onClick={() => submit(true)}
+                    onClick={() => submit()}
                   >
                     <GitCompare />
                     Compare revisions
@@ -1043,7 +1051,7 @@ export default function Workspace() {
               {history.map((h) => (
                 <button
                   className="history"
-                  key={h.id}
+                  key={h.revisionId}
                   onClick={() =>
                     run(async () => {
                       load(await api("scans/" + h.id));
@@ -1055,7 +1063,15 @@ export default function Workspace() {
                   <span>
                     {h.project} · {h.commit}
                     <small>
-                      {new Date(h.created).toLocaleString()} · {h.scanStatus ? scanSummary(h.scanStatus, h.total) : h.total + " findings"}
+                      #{h.revisionId} | {h.scanDescription}
+                    </small>
+                    <small>
+                      {new Date(h.created).toLocaleString()} · {h.scanStatus && !["evidence", "unrecorded"].includes(h.scanStatus) ? scanSummary(h.scanStatus, h.total) : h.total + " findings"}
+                    </small>
+                    <small>
+                      {h.componentCount} components | {["failed", "not_scanned", "unrecorded"].includes(h.scanStatus ?? "")
+                        ? "Unknown N/A | Exposed N/A"
+                        : "Unknown " + h.unknownCount + " | Exposed " + h.exposedCount}
                     </small>
                   </span>
                   {badge(h.gate)}

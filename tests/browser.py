@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import json
 import tempfile
 import threading
@@ -72,6 +73,7 @@ def check(page, url):
         root = Path(tmp) / "shop"
         root.mkdir()
         (root / "package.json").write_text("{}")
+        page.get_by_label("Alternate folder picker").wait_for(state="attached")
         folder = page.locator("input[webkitdirectory]")
         folder.set_input_files(root)
         visible("No supported Python manifest found")
@@ -96,10 +98,10 @@ def check(page, url):
         click("Overview")
         click("Repositories")
         visible("Ready to import")
-        click("Build inventory")
         visible("Inventory saved")
+        click("Overview")
         page.reload()
-        visible("Offline inventory")
+        visible("No known vulnerabilities found")
         click("ChainMap")
         page.locator("summary").click()
         visible("pkg:pypi/sample-lib@1.0")
@@ -119,8 +121,6 @@ def check(page, url):
             )
         page.get_by_label("Project ZIP").set_input_files(archive)
         visible("shop/requirements.txt")
-        page.get_by_role("checkbox").check()
-        click("Build inventory and scan with OSV")
         visible("OSV skipped")
         visible("2 packages imported")
         click("ChainMap")
@@ -141,11 +141,9 @@ def check(page, url):
                 manifest += f'dependencies=[{{name="{child}"}}]\n'
         (root / "uv.lock").write_text(manifest)
         click("Repositories")
-        page.locator("input[webkitdirectory]").set_input_files(root)
-        visible("Ready to import")
-        page.screenshot(path="import-check.png", full_page=True)
-        click("Build inventory")
+        page.get_by_label("Alternate folder picker").set_input_files(root)
         visible("3 packages imported")
+        page.screenshot(path="import-check.png", full_page=True)
         click("ChainMap")
         page.locator(".packageList button").filter(has_text=last).click()
         expected = f"{first} → {mid} → {last}"
@@ -264,8 +262,7 @@ def check(page, url):
     page.get_by_label("Project", exact=True).fill("Sample")
     page.get_by_label("Revision", exact=True).fill("build-10")
     page.get_by_label("Or uv.lock").set_input_files("examples/uv.lock")
-    click("Build inventory")
-    visible("Offline inventory")
+    visible("Inventory saved")
     click("WatchTower")
     visible("Sample · build-10")
     page.locator("button.history").filter(has_text="storefront").first.click()
@@ -293,7 +290,7 @@ if __name__ == "__main__":
         assert server.started
         port = server.servers[0].sockets[0].getsockname()[1]
         try:
-            with sync_playwright() as p:
+            with patch.object(main, "advisories", return_value={"rows": [], "truncated": False}), sync_playwright() as p:
                 browser = p.chromium.launch(channel="msedge", headless=True)
                 check(
                     browser.new_page(viewport={"width": 1440, "height": 900}),

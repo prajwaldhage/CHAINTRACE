@@ -58,7 +58,7 @@ class Service(unittest.TestCase):
     def test_pyproject(self):
         result = self.post(
             "scan",
-            project="generated",
+            project="generated", online=False,
             commit="dev",
             filename="pyproject.toml",
             text='[project]\ndependencies=["lib-x==2.1","lib-y>=1"]',
@@ -126,7 +126,7 @@ class Service(unittest.TestCase):
     def test_offline(self):
         response = self.post(
             "scan",
-            project="one",
+            project="one", online=False,
             commit="rev1",
             filename="uv.lock",
             text=(ROOT / "examples/uv.lock").read_text(),

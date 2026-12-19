@@ -2,27 +2,25 @@ services:
   frontend:
     build:
       context: ./frontend
+      dockerfile: DockerFile
     ports:
       - "127.0.0.1:3000:3000"
-    environment:
-      BACKEND_URL: http://backend:8000
     depends_on:
       - backend
-    networks:
-      - chaintrace-network
     restart: unless-stopped
 
   backend:
     build:
-      context: ./backend
-    env_file:
-      - .env
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      CHAINTRACE_MODEL: ${CHAINTRACE_MODEL:-llama3.2:3b}
+    volumes:
+      - ./backend:/app/backend
+      - chaintrace-keys:/data
     expose:
       - "8000"
-    networks:
-      - chaintrace-network
     restart: unless-stopped
 
-networks:
-  chaintrace-network:
-    driver: bridge
+volumes:
+  chaintrace-keys:
