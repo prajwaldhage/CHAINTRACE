@@ -314,16 +314,16 @@ export function mount(
         }
     function fade<T>(store: Map<T, number>, key: T, to: number) {
       const from = store.get(key) ?? 1;
-      const step = motion ? dt / 180 : 1;
+      const step = motion ? dt / 300 : 1;
       const v =
         from + Math.sign(to - from) * Math.min(step, Math.abs(to - from));
       if (v !== to) more = true;
       store.set(key, v);
       return v;
     }
-    const bg = dark ? "#101624" : "#f7f9fe",
-      ink = dark ? "#eef3ff" : "#152542",
-      accent = dark ? "#b7abff" : "#5540d9";
+    const bg = dark ? "#232826" : "#faf9f6",
+      ink = dark ? "#fbf8f1" : "#252522",
+      accent = dark ? "#92ded2" : "#176f66";
     ctx.globalAlpha = 1;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
@@ -335,11 +335,11 @@ export function mount(
       h / 2,
       Math.max(w, h) * 0.65,
     );
-    wash.addColorStop(0, dark ? "#242440" : "#e9eaff");
+    wash.addColorStop(0, dark ? "#293d3a" : "#e1f3ed");
     wash.addColorStop(1, bg);
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = dark ? "#ffffff18" : "#596ea324";
+    ctx.fillStyle = dark ? "#ffffff18" : "#645d5221";
     for (let i = x % 23; i < w; i += 23)
       for (let j = y % 23; j < h; j += 23) ctx.fillRect(i, j, 1.35, 1.35);
     const z = Math.min(1.55, Math.pow(zoom, 0.72));
@@ -358,7 +358,7 @@ export function mount(
         continue;
       const a = fade(edgeOpacity, e, active && !hot ? 0.07 : 1);
       ctx.globalAlpha = a * appear;
-      ctx.strokeStyle = hot ? accent : dark ? "#627498" : "#9baecb";
+      ctx.strokeStyle = hot ? accent : dark ? "#829e98" : "#9bb1ac";
       ctx.lineWidth = o.thickness * (hot ? 1.9 : 1);
       ctx.setLineDash(e.dashed ? [4, 6] : path && hot && motion ? [10, 4] : []);
       ctx.lineDashOffset = path && hot && motion ? -now / 45 : 0;
@@ -406,14 +406,14 @@ export function mount(
       bins.get(key)!.push(n);
       ctx.globalAlpha = alpha * appear;
       const color = isRoot
-        ? "#8962fb"
+        ? "#e77c55"
         : !n.checked && !n.hits.length
-          ? "#919fb6"
+          ? "#a59c8c"
           : n.level && n.level > 1
-            ? "#13bdb7"
+            ? "#38a29a"
             : n.level === 1
-              ? "#3984ff"
-              : "#6387d9";
+              ? "#5489c7"
+              : "#6880a5";
       const ring = isRoot ? color : colors[n.risk];
       const boost =
         1 + 0.17 * (1 - fade(opacity, "hover:" + n.id, n.id === hover ? 0 : 1));
@@ -476,7 +476,7 @@ export function mount(
       const ty = cy + size(n) + 23;
       const title = n.name.length > 28 ? n.name.slice(0, 26) + "…" : n.name;
       ctx.font =
-        (isRoot || hot ? "bold 13" : "600 12") + "px Segoe UI, sans-serif";
+        (isRoot || hot ? "bold 13" : "600 12") + "px Inter, Segoe UI, sans-serif";
       const half = ctx.measureText(title).width / 2 + 4;
       if (
         !hot &&

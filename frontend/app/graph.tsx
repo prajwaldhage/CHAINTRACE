@@ -33,16 +33,17 @@ export function Graph({
           {
             selector: "node",
             style: {
-              "background-color": "#5146cf",
-              "border-color": "#dad7ff",
+              "background-color": "#267e76",
+              "border-color": "#d8eee9",
               "border-width": 5,
               width: 21,
               height: 21,
               label: "data(label)",
               "font-size": 11,
+              "font-family": "JetBrains Mono, Consolas, monospace",
               "text-valign": "bottom",
               "text-margin-y": 6,
-              color: "#19284a",
+              color: "#252522",
             },
           },
           {
@@ -50,14 +51,14 @@ export function Graph({
             style: {
               "curve-style": "bezier",
               width: 1.6,
-              "line-color": "#a5b5d9",
-              "target-arrow-color": "#a5b5d9",
+              "line-color": "#9bb1ac",
+              "target-arrow-color": "#9bb1ac",
               "target-arrow-shape": "triangle",
             },
           },
           {
             selector: ":selected",
-            style: { "background-color": "#e95738", "border-color": "#ffd9cb" },
+            style: { "background-color": "#df5948", "border-color": "#ffd9cb" },
           },
           { selector: ".fade", style: { opacity: 0.16 } },
         ],

@@ -2,12 +2,12 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { twMerge } from "tailwind-merge";
 const variants = cva(
-  "inline-flex items-center justify-center gap-2 rounded-lg text-sm font-semibold transition disabled:opacity-50 focus-visible:ring-2",
+  "actionBtn inline-flex items-center justify-center gap-2",
   {
     variants: {
       variant: {
-        default: "bg-indigo-600 text-white hover:bg-indigo-700",
-        outline: "bg-white border border-slate-200 hover:bg-slate-50",
+        default: "primaryBtn",
+        outline: "outlineBtn",
       },
     },
     defaultVariants: { variant: "default" },

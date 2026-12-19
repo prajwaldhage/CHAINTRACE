@@ -6,6 +6,7 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import {
   Activity,
   LoaderCircle,
+  ShieldAlert, CircleHelp, Moon, CircleCheck, Box, FileClock, FileCode2, Info,
   Boxes,
   ShieldCheck,
   FolderGit2,
@@ -29,6 +30,8 @@ import {
   Layers3,
   Route,
 } from "lucide-react";
+import { CodeBlock } from "./code-block";
+import { Mark, Orbit } from "./ornaments";
 import { RunReports } from "./run-reports";
 import { Graph } from "./graph";
 import {
@@ -74,6 +77,7 @@ const icons = [
   MessagesSquare,
   Activity,
 ];
+const verdictIcons = [ShieldAlert, Route, CircleHelp, Moon, CircleCheck];
 const opt = { variant: "outline" as const };
 const badge = (s: string) => <span className={"tag state-" + s}>{s}</span>;
 const count = (rs: Row[], s: string) => rs.filter((r) => r.status === s).length;
@@ -417,39 +421,43 @@ export default function Workspace() {
           ))}
         </select>
       </div>
-      <div className="row heading">
-        <span>PACKAGE / ADVISORY</span>
-        <span>VERDICT</span>
-        <span>PRIORITY</span>
+      <div className="queueRows">
+        <div className="row heading">
+          <span>PACKAGE / ADVISORY</span>
+          <span>VERDICT</span>
+          <span>PRIORITY</span>
+        </div>
+        {rows.map((x, i) =>
+          filter === "all" || filter === x.status ? (
+            <button
+              key={i}
+              className={"row " + (i === active ? "selected" : "")}
+              aria-pressed={i === active}
+              onClick={() => select(i)}
+            >
+              <span className="packageName">
+                <span aria-hidden="true" className={"packageIcon tint-" + (x.name.charCodeAt(0) % 5)}><Box /></span>
+                <b>{x.name}</b>
+                <small>
+                  {x.id} · {x.version}
+                </small>
+              </span>
+              {badge(x.status)}
+              <b className="priority" data-level={x.priority?.level}>{x.priority?.level ?? x.score ?? "Unrated"}</b>
+            </button>
+          ) : null,
+        )}
+        {!rows.some((x) => filter === "all" || filter === x.status) && (
+          <p>No findings for this selection.</p>
+        )}
       </div>
-      {rows.map((x, i) =>
-        filter === "all" || filter === x.status ? (
-          <button
-            key={i}
-            className={"row " + (i === active ? "selected" : "")}
-            onClick={() => select(i)}
-          >
-            <span>
-              <b>{x.name}</b>
-              <small>
-                {x.id} · {x.version}
-              </small>
-            </span>
-            {badge(x.status)}
-            <b className="text-xs">{x.priority?.level ?? x.score ?? "Unrated"}</b>
-          </button>
-        ) : null,
-      )}
-      {!rows.some((x) => filter === "all" || filter === x.status) && (
-        <p>No findings for this selection.</p>
-      )}
     </article>
   );
   const detail =
     filter !== "all" && f?.status !== filter ? (
       <article>Choose a verdict with a matching finding.</article>
     ) : f ? (
-      <article>
+      <article className="findingDetail">
         <div className="line">
           <h2>Finding evidence</h2>
           {badge(f.status)}
@@ -545,7 +553,7 @@ export default function Workspace() {
     <div className="shell">
       <aside className={menu ? "open" : ""}>
         <div className="brand">
-          <Layers3 />
+          <Mark />
           CHAINTRACE
         </div>
         <nav>
@@ -565,6 +573,7 @@ export default function Workspace() {
                 )}
                 <button
                   disabled={data === empty && ![0, 1, 7].includes(i)}
+                  aria-current={tab === i ? "page" : undefined}
                   className={tab === i ? "current" : ""}
                   onClick={() => navigate(i)}
                 >
@@ -592,15 +601,17 @@ export default function Workspace() {
         <header>
           <button
             className="hamb"
-            aria-label="Menu"
+            aria-label="Menu" aria-expanded={menu}
             onClick={() => toggle(!menu)}
           >
             <Menu />
           </button>
-          <GitBranch />
-          <b>{pending?.project ?? r.project}</b>
-          <ChevronRight />
-          <code>{pending?.revision ?? r.head}</code>
+          <div className="breadcrumb">
+            <GitBranch />
+            <b>{pending?.project ?? r.project}</b>
+            <ChevronRight />
+            <code>{pending?.revision ?? r.head}</code>
+          </div>
           <span className="source">{scanning ? "OSV" : data.source}</span>
           <LiveStatus scanId={data.id} scanning={scanning} onUpdate={next => {
             if (busy || reading) return;
@@ -609,9 +620,13 @@ export default function Workspace() {
             choose("all");
             void refresh().catch(() => fail("Local server unavailable"));
           }}/>
+          <Button className="newReview" onClick={() => navigate(1)}>
+            <Upload />
+            New review
+          </Button>
         </header>
-        <main>
-          <div className="line title">
+        <main data-view={tab} className={tab === 0 && data !== empty && !scanning ? "dashboard" : ""}>
+          <div className="line title" key={tab}>
             <div>
               <small>
                 RELEASE SECURITY &nbsp; / &nbsp;{" "}
@@ -619,10 +634,6 @@ export default function Workspace() {
               </small>
               <h1>{tab === 0 ? "Release overview" : pages[tab]}</h1>
             </div>
-            <Button onClick={() => navigate(1)}>
-              <Upload />
-              New review
-            </Button>
           </div>
           {pending && (
             <div className="revisionProgress" role="status" aria-live="polite" aria-atomic="true">
@@ -653,19 +664,20 @@ export default function Workspace() {
           )}
           {tab === 0 && !scanning && data === empty && (
             <>
-              <section className="hero">
+              <section className="hero welcome">
+                <Orbit />
                 <strong>
                   <Layers3 /> Local workspace
                 </strong>
                 <h2>Start your first review</h2>
-                <p className="!text-white">
+                <p className="intro">
                   Import a project ZIP, folder or dependency manifest. Your
                   saved reviews will appear here.
                 </p>
                 <div className="actions">
                   <Button
                     variant="outline"
-                    className="!px-4 !text-indigo-800"
+                    className="!px-4"
                     onClick={() => navigate(1)}
                   >
                     <Upload />
@@ -696,15 +708,17 @@ export default function Workspace() {
           {tab === 0 && !scanning && data !== empty && (
             <>
               {data.scanStatus && (
-                <article aria-live="polite">
-                  <h2>{scanSummary(data.scanStatus, rows.length)}</h2>
-                  <p>OSV matches package versions. Static paths show which operations can be called, without proving exploitation.</p>
+                <article className="scanCard" aria-live="polite">
+                  <div className="scanIntro">
+                    <h2>{scanSummary(data.scanStatus, rows.length)}</h2>
+                    <p>OSV matches package versions. Static paths show which operations can be called, without proving exploitation.</p>
+                  </div>
                   {data.source === "OSV" && !data.analysis?.parsed && (
                     <p>No parsed Python source in this revision. Upload the project ZIP to include source evidence. Hourly OSV checks reuse the saved evidence.</p>
                   )}
                   {data.snapshot && origin?.run && origin.run.scan === data.id && (
                     <details>
-                      <summary>Latest analysis event #{origin.run.revision} / {origin.run.status} / Source {origin.available ? "retained" : "unavailable"}</summary>
+                      <summary><FileClock />Latest analysis event #{origin.run.revision} / {origin.run.status} / Source {origin.available ? "retained" : "unavailable"}</summary>
                       <p>{data.snapshot.manifestPath} / {data.snapshot.bytes} source bytes / {origin.evidenceCount} evidence records</p>
                       <p>Snapshot {data.snapshot.snapshotId.slice(0,16)} / Run {origin.run.id.slice(0,12)}</p>
                       {Object.entries(data.snapshot.excluded).map(([key,n]) => <small key={key}>{key} excluded: {n} </small>)}
@@ -716,7 +730,7 @@ export default function Workspace() {
                     </details>
                   )}
                   {data.diagnostics && <details>
-                    <summary>Source analysis · {data.diagnostics.parsed} files parsed · {data.diagnostics.classified} of {rows.length} classified</summary>
+                    <summary><FileCode2 />Source analysis · {data.diagnostics.parsed} files parsed · {data.diagnostics.classified} of {rows.length} classified</summary>
                     <p>{data.diagnostics.discovered} Python files found · {data.diagnostics.skipped} skipped · {data.diagnostics.dependencies} dependencies · {data.diagnostics.records} active OSV records</p>
                     <p>{data.diagnostics.mapped} findings mapped · {data.diagnostics.checks} checked for reachability · {data.diagnostics.paths} with paths · {data.diagnostics.flows} with input provenance</p>
                       {data.diagnostics.reviewerDecisions != null && <p>{data.diagnostics.reviewerDecisions} reviewer decisions</p>}
@@ -741,6 +755,7 @@ export default function Workspace() {
                 </article>
               )}
               <section className="hero">
+                <Orbit />
                 <div className="line">
                   <strong>
                     <Activity /> Risk Awakening
@@ -770,35 +785,40 @@ export default function Workspace() {
                 </div>
               </section>
               <div className="stats">
-                {states.map((s) => (
-                  <button
-                    key={s}
-                    className={"state-" + s}
-                    onClick={() => {
-                      choose(s);
-                      const i = rows.findIndex((x) => x.status === s);
-                      select(i);
-                      navigate(3);
-                    }}
-                  >
-                    <span>
-                      <i />
-                      {s}
-                    </span>
-                    <strong>{["not_scanned", "failed"].includes(data.scanStatus ?? "") ? "N/A" : count(rows, s)}</strong>
-                  </button>
-                ))}
+                {states.map((s, index) => {
+                  const Icon = verdictIcons[index];
+                  return (
+                    <button
+                      key={s}
+                      className={"state-" + s}
+                      onClick={() => {
+                        choose(s);
+                        const i = rows.findIndex((x) => x.status === s);
+                        select(i);
+                        navigate(3);
+                      }}
+                    >
+                      <span>
+                        {s}
+                        <Icon />
+                      </span>
+                      <strong>{["not_scanned", "failed"].includes(data.scanStatus ?? "") ? "N/A" : count(rows, s)}</strong>
+                    </button>
+                  );
+                })}
               </div>
-              {data.notes?.map((x) => (
-                <p key={x}>{x}</p>
-              ))}
             </>
           )}
           {data !== empty && ((tab === 0 && !scanning) || tab === 3) && (
-            <div className="split">
+            <div className="split findings">
               {list}
               {detail}
             </div>
+          )}
+          {tab === 0 && !scanning && !!data.notes?.length && (
+            <section className="notes">
+              {data.notes.map(x => <p key={x}><Info />{x}</p>)}
+            </section>
           )}
           {((tab === 0 && !scanning) || tab === 3) && data !== empty && (
             <FindingReview key={data.id} scan={data} busy={busy} save={body => run(async () => {
@@ -1013,7 +1033,7 @@ export default function Workspace() {
                     </Button>
                   ))}
                   {demo && active === 0 && (
-                    <pre>{data.snippets?.[old ? 0 : 1]}</pre>
+                    <CodeBlock>{data.snippets?.[old ? 0 : 1]}</CodeBlock>
                   )}
                 </div>
               )}
@@ -1198,7 +1218,7 @@ export default function Workspace() {
               >
                 Compare tests
               </Button>
-              {test && <pre>{JSON.stringify(test, null, 2)}</pre>}
+              {test && <CodeBlock>{JSON.stringify(test, null, 2)}</CodeBlock>}
             </article>
           )}
           {tab === 7 && (

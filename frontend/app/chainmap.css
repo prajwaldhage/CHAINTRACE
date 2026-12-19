@@ -1,29 +1,25 @@
 ﻿.cm {
-  --base: #fff;
-  --surface: #f2f5fb;
-  --ink: #17243d;
-  --muted: #596983;
-  --line: #dce3ef;
-  --accent: #5643ce;
-  --wash: #e9e6ff;
+  --base: var(--card);
+  --surface: #f8f6f2;
+  --wash: var(--mint);
   background: var(--base);
   color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 18px;
   overflow: hidden;
-  box-shadow: 0 12px 38px #16274c0b;
+  box-shadow: var(--shadow);
   min-width: 0;
   font-size: 13px;
 }
 .cm[data-theme="dark"] {
   color-scheme: dark;
-  --base: #151d2d;
-  --surface: #202a3f;
-  --ink: #edf2ff;
-  --muted: #a1b0cc;
-  --line: #2b374d;
-  --accent: #c0b0ff;
-  --wash: #363157;
+  --base: #232826;
+  --surface: #303733;
+  --ink: #fbf8f1;
+  --muted: #c4c9c3;
+  --line: #47534e;
+  --accent: #92ded2;
+  --wash: #244c45;
 }
 .cm:fullscreen {
   overflow: auto;
@@ -141,6 +137,7 @@
   flex-direction: column;
 }
 .cm .canvas {
+  border: none;
   flex: 1 1 auto;
   position: relative;
   min-width: 0;
@@ -168,7 +165,7 @@
   position: absolute;
   background: var(--base);
   border: 1px solid var(--line);
-  box-shadow: 0 6px 24px #070d241e;
+  box-shadow: 0 6px 24px #3828131a;
   border-radius: 11px;
 }
 .cmTools {
@@ -289,6 +286,7 @@
   border-left: 1px solid var(--line);
 }
 .cmNumbers strong {
+  font-family: var(--serif);
   display: block;
   color: var(--ink);
   font-size: 24px;
@@ -387,6 +385,9 @@
   border-top: 1px solid var(--line);
 }
 .cm .packageList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   margin: 10px 0 14px;
   max-height: 140px;
   overflow: auto;
@@ -452,4 +453,48 @@
   .cm button {
     transition: none;
   }
+}
+
+.cmBar select {
+  appearance: auto;
+  padding: 7px 10px;
+}
+.cm .cmTools,
+.cm .cmPrefs,
+.cm .cmTip {
+  background: color-mix(in srgb, var(--base) 94%, transparent);
+  border-radius: 14px;
+}
+.cm .cmTools button {
+  border-radius: 9px;
+}
+.cm .cmPrefs label {
+  color: var(--ink);
+}
+.cm .cmSide {
+  animation: reveal 0.25s ease-out;
+  scrollbar-width: thin;
+}
+.cm .cmIndex button {
+  padding: 12px 7px;
+}
+.cm .cmIndex button:hover {
+  border-color: transparent;
+}
+.cm .cmAction,
+.cm .cmFinding,
+.cm .depPath {
+  border-radius: 12px;
+}
+.cm .cmFinding code,
+.cm .depPath button {
+  font: 12px/1.55 var(--mono);
+}
+.cm .neighbors b {
+  display: block;
+  margin: 12px 0 6px;
+}
+.cmSearch:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

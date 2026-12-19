@@ -3,12 +3,12 @@ import type { SimulationNodeDatum } from "d3-force";
 
 export const root = "project";
 export const colors = {
-  Critical: "#f04461",
-  High: "#ff8840",
-  Medium: "#f3b32f",
-  Low: "#edda46",
-  Clear: "#21b981",
-  Unknown: "#909db2",
+  Critical: "#b42332",
+  High: "#df5948",
+  Medium: "#d99a28",
+  Low: "#5489c7",
+  Clear: "#419b78",
+  Unknown: "#92949b",
 };
 export type Risk = keyof typeof colors;
 export const risks = Object.keys(colors) as Risk[];
