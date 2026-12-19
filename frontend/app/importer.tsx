@@ -325,8 +325,7 @@ export function Importer({ busy, source, manifest, onChange, onBusy }: Props) {
         </label>
       )}
       <small>
-        ZIP up to 250 MB · Manifest up to 20 MB. Only the selected manifest goes
-        to the local server.
+        ZIP up to 250 MB · Manifest up to 20 MB. ZIP source analysis is limited to 250 Python files and 2 MB.
       </small>
     </section>
   );

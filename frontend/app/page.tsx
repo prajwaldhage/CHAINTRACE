@@ -2,9 +2,10 @@
 import type { Manifest } from "./archive";
 import { Importer, type Source } from "./importer";
 import { ChainMap } from "./chainmap";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import {
   Activity,
+  LoaderCircle,
   Boxes,
   ShieldCheck,
   FolderGit2,
@@ -115,8 +116,44 @@ export default function Workspace() {
   const [project, projectName] = useState(""),
     [commit, revision] = useState(""),
     [manifest, file] = useState<Manifest>(),
-    [scanning, setScanning] = useState(false),
     [baseline, prior] = useState("");
+  const scanLock = useRef(false);
+  const [pending, setPending] = useState<{
+    project: string;
+    revision: string;
+    file: string;
+    phase: "preparing" | "checking";
+    sources?: number;
+    progress?: string;
+    token?: string;
+  }>();
+  const scanning = !!pending;
+  const token = pending?.token;
+  useEffect(() => {
+    if (!token) return;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const state = await api("scan-progress/" + token);
+        if (closed || !state.stage) return;
+        const progress = state.stage === "osv"
+          ? `Python files parsed: ${state.parsed}. OSV packages checked: ${state.processed}/${state.total}. Active records: ${state.records}. Failed lookups: ${state.failures}.`
+          : state.stage === "classification"
+            ? `Reviewing evidence for ${state.findings} findings.`
+            : state.stage === "source"
+              ? `Checking source coverage for ${state.dependencies} dependencies.`
+              : "Reading dependency inventory.";
+        setPending(current => current && current.token === token ? {...current, progress} : current);
+      } catch {
+        // The upload request reports final errors independently of progress polling.
+      } finally {
+        if (!closed) timer = setTimeout(poll, 1000);
+      }
+    }
+    timer = setTimeout(poll, 400);
+    return () => { closed = true; clearTimeout(timer); };
+  }, [token]);
   const [base, a] = useState<File>(),
     [head, b] = useState<File>(),
     [before, c] = useState<File>(),
@@ -164,12 +201,21 @@ export default function Workspace() {
     }
   }
 
-  async function scanUpload(selected: Manifest, name: string, revisionName: string, baseId: string) {
-    setScanning(true);
+  async function scanUpload(selected: Manifest, name: string, revisionName: string, baseId: string, apply = false) {
+    if (scanLock.current) return;
+    scanLock.current = true;
+    const target = { project: name, revision: revisionName, file: selected.name };
+    setPending({ ...target, phase: "preparing" });
     try {
+      if (apply) navigate(0);
       await run(async () => {
+        const text = await selected.text();
+        const python = await selected.pythonSources?.();
+        const progressToken = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+          value => value.toString(16).padStart(2, "0")).join("");
+        setPending({ ...target, phase: "checking", token: progressToken, sources: Object.keys(python?.files ?? {}).length });
         const scan: Scan = await api("scan", {
-          filename: selected.name.toLowerCase(), text: await selected.text(),
+          filename: selected.name.toLowerCase(), text, python, progressToken,
           project: name, commit: revisionName, baseline: baseId, online: true,
         });
         set(scan);
@@ -183,7 +229,8 @@ export default function Workspace() {
         await refresh();
       });
     } finally {
-      setScanning(false);
+      scanLock.current = false;
+      setPending(undefined);
     }
   }
   function navigate(index: number) {
@@ -279,7 +326,7 @@ export default function Workspace() {
       const p =
         (old
           ? data?.base.findings.find(
-              (x) => x.id === f?.id && x.name === f?.name,
+              (x) => x.id === f?.id && x.name === f?.name && x.version === f?.version,
             )
           : f
         )?.path || [];
@@ -392,6 +439,9 @@ export default function Workspace() {
         </h3>
         <small>{[f.id, ...(f.aliases ?? [])].join(" / ")}</small>
         {f.source === "OSV" && <small>Severity: {f.severity ?? "Unknown"}</small>}
+        {f.reasonCode && <small style={{overflowWrap: "anywhere"}}>{f.reasonCode}</small>}
+        {f.symbol && <small>{f.symbol} · {f.reachability} · {f.dataFlow}</small>}
+        {f.rationale && <p>{f.rationale}</p>}
         <div className="trail">
           {f.path.map((x, i) => (
             <div key={i}>
@@ -483,10 +533,10 @@ export default function Workspace() {
             <Menu />
           </button>
           <GitBranch />
-          <b>{r.project}</b>
+          <b>{pending?.project ?? r.project}</b>
           <ChevronRight />
-          <code>{r.head}</code>
-          <span className="source">{data.source}</span>
+          <code>{pending?.revision ?? r.head}</code>
+          <span className="source">{scanning ? "OSV" : data.source}</span>
           <LiveStatus scanId={data.id} scanning={scanning} onUpdate={next => {
             if (busy || reading) return;
             set(next);
@@ -509,7 +559,19 @@ export default function Workspace() {
               New review
             </Button>
           </div>
-          {scanning && <p role="status">Checking exact versions with OSV...</p>}
+          {pending && (
+            <div className="revisionProgress" role="status" aria-live="polite" aria-atomic="true">
+              <LoaderCircle aria-hidden="true" />
+              <div>
+                <strong>{pending.phase === "preparing" ? "Preparing revision for OSV…" : "OSV scan in progress…"}</strong>
+                <div>{pending.project} · {pending.revision} · {pending.file}</div>
+                {pending.phase === "checking" && <small>{pending.sources
+                  ? `Checking package versions and static evidence from ${pending.sources} Python files.`
+                  : "Package matching only. No Python files supplied."}</small>}
+                <small>{pending.progress || "Results will appear automatically when the scan finishes."}</small>
+              </div>
+            </div>
+          )}
           {busy && !scanning && <p role="status">Processing evidence…</p>}
           {error && <p role="alert">{error}</p>}
           {notice && (
@@ -524,7 +586,7 @@ export default function Workspace() {
               )}
             </p>
           )}
-          {tab === 0 && data === empty && (
+          {tab === 0 && !scanning && data === empty && (
             <>
               <section className="hero">
                 <strong>
@@ -566,12 +628,25 @@ export default function Workspace() {
               </article>
             </>
           )}
-          {tab === 0 && data !== empty && (
+          {tab === 0 && !scanning && data !== empty && (
             <>
               {data.scanStatus && (
                 <article aria-live="polite">
                   <h2>{scanSummary(data.scanStatus, rows.length)}</h2>
-                  <p>Scanning sends exact package names and versions to OSV. It cannot determine reachability.</p>
+                  <p>OSV matches package versions. Static paths show which operations can be called, without proving exploitation.</p>
+                  {data.source === "OSV" && !data.analysis?.parsed && (
+                    <p>No parsed Python source in this revision. Upload the project ZIP to include source evidence. Hourly OSV checks reuse the saved evidence.</p>
+                  )}
+                  {data.diagnostics && <details>
+                    <summary>Source analysis · {data.diagnostics.parsed} files parsed · {data.diagnostics.classified} of {rows.length} classified</summary>
+                    <p>{data.diagnostics.discovered} Python files found · {data.diagnostics.skipped} skipped · {data.diagnostics.dependencies} dependencies · {data.diagnostics.records} active OSV records</p>
+                    <p>{data.diagnostics.mapped} findings mapped · {data.diagnostics.checks} checked for reachability · {data.diagnostics.paths} with paths · {data.diagnostics.flows} with input checks</p>
+                    {Object.entries(data.diagnostics.unknownReasons).map(([code, n]) =>
+                      <p key={code} style={{overflowWrap: "anywhere"}}>{n} Unknown · {code}</p>)}
+                    {data.lookupFailures?.map(x => <p key={x.name + "@" + x.version}>
+                      {x.name}@{x.version} · {x.code} · {x.reason}
+                    </p>)}
+                  </details>}
                   {data.source === "Inventory" && data.bom?.components.some(c => c.version) && <Button disabled={busy}
                     onClick={() => run(async () => {
                       load(await api("scans/" + data.id + "/rescan", {}));
@@ -635,13 +710,13 @@ export default function Workspace() {
               ))}
             </>
           )}
-          {data !== empty && (tab === 0 || tab === 3) && (
+          {data !== empty && ((tab === 0 && !scanning) || tab === 3) && (
             <div className="split">
               {list}
               {detail}
             </div>
           )}
-          {(tab === 0 || tab === 3) && data !== empty && (
+          {((tab === 0 && !scanning) || tab === 3) && data !== empty && (
             <FindingReview key={data.id} scan={data} busy={busy} save={body => run(async () => {
               const saved = await api("scans/" + data.id + "/categorize", body);
               set(saved);
@@ -671,7 +746,7 @@ export default function Workspace() {
                       </button>
                     </div>
                   )}
-                  <p>Uploads automatically send exact package names and versions to OSV now and hourly. Source files stay local.</p>
+                  <p>ZIP imports send Python files under the selected manifest directory to this ChainTrace server for static analysis. OSV receives only exact package names and versions, now and hourly.</p>
                   <Importer
                     busy={busy || reading}
                     source={source}
@@ -682,7 +757,7 @@ export default function Workspace() {
                   {reading && <p role="status">Reading project files...</p>}
                   <p>
                     Choose a ZIP, folder or Python manifest. We look in
-                    subfolders and send only the selected manifest to this local
+                    subfolders and send the selected manifest to this local
                     app. Project and revision are editable. The default revision
                     uses the file modification time.
                   </p>
@@ -722,8 +797,8 @@ export default function Workspace() {
                     </select>
                   </label>
                   {manifest && (
-                    <Button disabled={busy || reading || !project.trim() || !commit.trim()}
-                      onClick={() => scanUpload(manifest, project.trim(), commit.trim(), baseline)}>
+                    <Button disabled={scanning || busy || reading || !project.trim() || !commit.trim()}
+                      onClick={() => scanUpload(manifest, project.trim(), commit.trim(), baseline, true)}>
                       Apply revision settings
                     </Button>
                   )}
@@ -827,10 +902,10 @@ export default function Workspace() {
             <ChainMap
               key={data.id}
               data={data}
-              onFinding={(index) => {
+              onFinding={(index, destination) => {
                 choose("all");
                 select(index);
-                navigate(3);
+                navigate(destination);
               }}
               onImport={() => navigate(1)}
             />
@@ -902,7 +977,7 @@ export default function Workspace() {
                               projected(
                                 await api("simulate", {
                                   id,
-                                  changes: [{ name: f.name, id: f.id, action }],
+                                  changes: [{ name: f.name, version: f.version, id: f.id, action }],
                                 }),
                               ),
                             )
@@ -921,7 +996,7 @@ export default function Workspace() {
                           {count(sim.rows, "exposed")} · Selected verdict{" "}
                           {
                             sim.rows.find(
-                              (x) => x.name === f.name && x.id === f.id,
+                              (x) => x.name === f.name && x.id === f.id && x.version === f.version,
                             )?.status
                           }
                         </p>
@@ -930,7 +1005,7 @@ export default function Workspace() {
                   )}
                   {tab === 6 && (
                     <Guide
-                      key={JSON.stringify([data.id, f.name, f.id])}
+                      key={JSON.stringify([data.id, f.name, f.version, f.id])}
                       data={data}
                       f={f}
                       open={() => {
@@ -969,7 +1044,7 @@ export default function Workspace() {
                                 await api("summary", {
                                   id,
                                   name: f.name,
-                                  advisory: f.id,
+                                  advisory: f.id, version: f.version,
                                   question,
                                 })
                               ).text,

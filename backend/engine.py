@@ -46,7 +46,7 @@ def review(base, head):
         for f in snapshot["findings"]:
             name = canonicalize_name(f["name"], validate=True)
             Version(f["version"])
-            key = name, f["id"]
+            key = name, f["id"], f["version"]
             if key in rows or not isinstance(key[1], str) or not key[1]:
                 raise ValueError("Duplicate or invalid advisory")
             if f["status"] not in (
@@ -110,6 +110,13 @@ def review(base, head):
                         "id",
                         "status",
                         "path",
+                        "symbol",
+                        "rationale",
+                        "reasonCode",
+                        "analysisStatus",
+                        "reachability",
+                        "dataFlow",
+                        "analyzedAt",
                         "upgrade",
                         "aliases",
                         "severity",

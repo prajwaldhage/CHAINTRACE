@@ -165,149 +165,43 @@ class Service(unittest.TestCase):
         self.assertEqual(len(result["regressions"]), 1)
         self.assertEqual(len(result["missing"]), 1)
 
-    def test_advisory(self):
-        def response(req):
-            if req.method == "POST":
-                return httpx.Response(
-                    200, json={"results": [{"vulns": [{"id": "DEMO-100"}]}]}
-                )
-            return httpx.Response(
-                200,
-                json={
-                    "affected": [
-                        {
-                            "package": {"name": "orbit", "ecosystem": "PyPI"},
-                            "ranges": [
-                                {
-                                    "type": "ECOSYSTEM",
-                                    "events": [{"introduced": "0"}, {"fixed": "1.2.1"}],
-                                }
-                            ],
-                        }
-                    ]
-                },
-            )
+    def test_full_advisory_pages(self):
+        def respond(req):
+            self.assertEqual(req.url.path, "/v1/query")
+            query = json.loads(req.content)
+            self.assertEqual(query["version"], "1.2")
+            package = query["package"]
+            def record(index):
+                return dict(id=f"TEST-{index}", affected=[dict(package=package, ranges=[
+                    dict(type="ECOSYSTEM", events=[{"introduced": "0"}, {"fixed": "1.2.1"}])
+                ])])
+            if query.get("page_token") == "more":
+                data = dict(vulns=[record(i) for i in range(49, 60)] +
+                            [dict(id="TEST-old", withdrawn="2025-01-01")])
+            else:
+                data = dict(vulns=[record(i) for i in range(50)], next_page_token="more")
+            return httpx.Response(200, json=data)
 
-        with httpx.Client(transport=httpx.MockTransport(response)) as session:
-            result = advisories(
-                parse_manifest("requirements.txt", "orbit==1.2")["bom"], session
-            )
-        self.assertIn("rows", result)
-        self.assertIn("truncated", result)
-        self.assertEqual(result["rows"][0]["upgrade"], "1.2.1")
-        self.assertEqual(result["rows"][0]["status"], "unknown")
-
-    def test_osv_cap_60_advisories(self):
-        """60 distinct advisories should succeed with truncated=True."""
-        call_counts = {"post": 0, "get": 0}
-
-        def transport(req):
-            if req.method == "POST" and req.url.path == "/v1/querybatch":
-                call_counts["post"] += 1
-                idx = call_counts["post"] - 1
-                return httpx.Response(
-                    200,
-                    json={"results": [{"vulns": [{"id": f"DEMO-{idx:03d}"}]}]},
-                )
-            if req.method == "GET" and "/v1/vulns/" in req.url.path:
-                call_counts["get"] += 1
-                idx = call_counts["get"] - 1
-                return httpx.Response(
-                    200,
-                    json={
-                        "withdrawn": False,
-                        "affected": [
-                            {
-                                "package": {"name": f"package{idx}", "ecosystem": "PyPI"},
-                                "ranges": [
-                                    {
-                                        "type": "ECOSYSTEM",
-                                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
-                                    }
-                                ],
-                            }
-                        ],
-                    },
-                )
-            return httpx.Response(200, json={})
-
-        with httpx.Client(transport=httpx.MockTransport(transport), timeout=10, trust_env=False) as session:
-            components = [
-                {"name": f"package{i}", "version": "1.0.0"} for i in range(60)
-            ]
-            manifest_text = "\n".join(f"{c['name']}==1.0.0" for c in components)
-            result = advisories(
-                parse_manifest("requirements.txt", manifest_text)["bom"], session
-            )
-        self.assertTrue(result["truncated"])
+        with httpx.Client(transport=httpx.MockTransport(respond)) as session:
+            result = advisories(parse_manifest("requirements.txt", "orbit==1.2")["bom"], session)
+        self.assertEqual(result["recordCount"], 60)
         self.assertEqual(len(result["rows"]), 60)
+        self.assertFalse(result["truncated"])
+        self.assertTrue(all(r["upgrade"] == "1.2.1" and r["status"] == "unknown" for r in result["rows"]))
 
     def test_osv_cap_repeat_id(self):
-        """Repeated cached ID after cap should not cause an error."""
-        call_counts = {"post": 0, "get": 0}
+        def respond(req):
+            package = json.loads(req.content)["package"]
+            return httpx.Response(200, json={"vulns": [
+                {"id": "TEST-1", "affected": [{"package": package}]}
+            ]})
 
-        def transport(req):
-            if req.method == "POST" and req.url.path == "/v1/querybatch":
-                call_counts["post"] += 1
-                idx = min(call_counts["post"] - 1, 6)
-                return httpx.Response(
-                    200,
-                    json={"results": [{"vulns": [{"id": f"DEMO-{idx:03d}"}]}]},
-                )
-            if req.method == "GET" and "/v1/vulns/" in req.url.path:
-                call_counts["get"] += 1
-                return httpx.Response(
-                    200,
-                    json={
-                        "withdrawn": False,
-                        "affected": [
-                            {
-                                "package": {"name": "pkg", "ecosystem": "PyPI"},
-                                "ranges": [
-                                    {
-                                        "type": "ECOSYSTEM",
-                                        "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
-                                    }
-                                ],
-                            }
-                        ],
-                    },
-                )
-            return httpx.Response(200, json={})
-
-        with httpx.Client(transport=httpx.MockTransport(transport), timeout=10, trust_env=False) as session:
-            manifest_text = "pkg==1.0.0\nother==2.0.0"
-            result = advisories(
-                parse_manifest("requirements.txt", manifest_text)["bom"], session
-            )
-        # Should not raise ValueError; rows should contain at least some entries
-        self.assertIn("rows", result)
+        with httpx.Client(transport=httpx.MockTransport(respond)) as session:
+            bom = parse_manifest("requirements.txt", "pkg==1.0.0\nother==2.0.0")["bom"]
+            self.assertEqual(len(advisories(bom, session)["rows"]), 2)
 
     def test_osv_invalid_id(self):
-        """Invalid advisory ID should raise ValueError."""
-        import re
-
-        original_fullmatch = re.fullmatch
-
-        def broken_fullmatch(pattern, sid):
-            if "BAD-ID" in sid:
-                return None
-            return original_fullmatch(pattern, sid)
-
-        with patch("re.fullmatch", broken_fullmatch):
-            transport = httpx.MockTransport(
-                lambda req: httpx.Response(
-                    200,
-                    json={"results": [{"vulns": [{"id": "BAD-ID"}]}]},
-                )
-            )
-            with httpx.Client(transport=transport, timeout=10, trust_env=False) as session:
-                manifest_text = "pkg==1.0.0"
-                try:
-                    result = advisories(
-                        parse_manifest("requirements.txt", manifest_text)["bom"], session
-                    )
-                except ValueError as e:
-                    self.assertIn("Unexpected advisory ID", str(e))
-                except Exception:
-                    pass  # Other exception formats are also valid
+        transport = httpx.MockTransport(lambda req: httpx.Response(200, json={"vulns": [{"id": "../bad"}]}))
+        with httpx.Client(transport=transport) as session:
+            with self.assertRaisesRegex(ValueError, "Unexpected advisory ID"):
+                advisories(parse_manifest("requirements.txt", "pkg==1")["bom"], session)

@@ -1,479 +1,394 @@
-"use client";
+﻿"use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Core } from "cytoscape";
 import {
-  Maximize2,
   Plus,
   Minus,
+  Maximize,
+  Minimize,
   Download,
-  Network,
-  ArrowRight,
+  Sun,
+  Moon,
+  Pause,
+  Play,
+  Scan,
+  RotateCcw,
+  SlidersHorizontal,
+  Tags,
   Search,
+  X,
+  Pin,
+  ArrowUpRight,
+  Network as GraphIcon,
+  Boxes,
+  ChevronRight,
+  Route,
 } from "lucide-react";
-import type { Scan } from "./model";
+import type { Scan as Review } from "./model";
+import {
+  colors,
+  defaults,
+  network,
+  risks,
+  role,
+  root,
+  severity,
+  type Vertex,
+} from "./network";
+import { mount } from "./network-canvas";
+import "./chainmap.css";
 
-type Package = NonNullable<Scan["bom"]>["components"][number];
-const normalize = (name: string) => name.toLowerCase().replace(/[-_.]+/g, "-");
-function analyze(data: Scan) {
-  const nodes = new Map((data.bom?.components ?? []).map((c) => [c.purl, c]));
-  const incoming = new Map<string, string[]>(),
-    outgoing = new Map<string, string[]>();
-  const findings = new Map<string, number[]>();
-  const refs = new Map<string, string>();
-  for (const [id, c] of nodes) {
-    incoming.set(id, []);
-    outgoing.set(id, []);
-    findings.set(id, []);
-    if (c.version) refs.set(normalize(c.name) + "@" + c.version, id);
-  }
-  data.report.rows.forEach((r, i) => {
-    const ref = refs.get(normalize(r.name) + "@" + r.version);
-    if (ref) findings.get(ref)?.push(i);
-  });
-  const edges: { source: string; target: string }[] = [];
-  for (const { ref, dependsOn } of data.bom?.dependencies ?? []) {
-    if (!nodes.has(ref)) continue;
-    for (const target of new Set(dependsOn)) {
-      if (!nodes.has(target)) continue;
-      edges.push({ source: ref, target });
-      outgoing.get(ref)!.push(target);
-      incoming.get(target)!.push(ref);
-    }
-  }
-  return {
-    nodes,
-    edges,
-    incoming,
-    outgoing,
-    findings,
-    all: Array.from(nodes.values()),
-  };
-}
-function trace(start: string, links: Map<string, string[]>) {
-  const seen = new Set([start]),
-    queue = [start],
-    prev = new Map<string, string>();
-  for (let i = 0; i < queue.length; i++) {
-    for (const id of links.get(queue[i]) ?? []) {
-      if (seen.has(id)) continue;
-      seen.add(id);
-      queue.push(id);
-      prev.set(id, queue[i]);
-    }
-  }
-  return prev;
-}
-const limit = 80;
+const sliders = [
+  ["size", "Node size", 60, 160, 5],
+  ["thickness", "Link thickness", 0.5, 4, 0.1],
+  ["charge", "Repulsion", 50, 1800, 25],
+  ["distance", "Link distance", 65, 280, 5],
+  ["motion", "Animation intensity", 0, 150, 10],
+  ["depth", "Dependency depth", 0, 20, 1],
+] as const;
+const filters = {
+  all: "All dependencies",
+  Direct: "Direct",
+  Transitive: "Transitive",
+  reported: "Vulnerable",
+  linked: "With links",
+  unversioned: "Version unknown",
+  exposed: "Exposed",
+  reachable: "Reachable",
+  unknown: "Unknown reachability",
+  dormant: "Dormant",
+  fixed: "Fixed",
+};
+const legend = (key: string) => (key === "Clear" ? "No known findings" : key);
 export function ChainMap({
   data,
   onFinding,
   onImport,
 }: {
-  data: Scan;
-  onFinding: (i: number) => void;
+  data: Review;
+  onFinding: (index: number, destination: number) => void;
   onImport: () => void;
 }) {
-  const { all, nodes, edges, incoming, outgoing, findings } = useMemo(
-    () => analyze(data),
-    [data],
-  );
-  const flat = edges.length === 0;
-  const [query, search] = useState(""),
-    [filter, filterBy] = useState("all"),
-    [layout, arrange] = useState(edges.length ? "tree" : "circle");
+  const graph = useMemo(() => network(data), [data]);
+  const { packages, vertices, links, project, declared } = graph;
+  const rows = data.report.rows;
   const [id, select] = useState(""),
+    [query, search] = useState(""),
+    [filter, filterBy] = useState("all");
+  const [layout, arrange] = useState("force"),
     [scope, show] = useState("all"),
-    [page, move] = useState(0);
-  const map = useRef<Core | null>(null),
-    box = useRef<HTMLDivElement>(null);
-  const [ready, setReady] = useState(false),
-    [failed, setFailed] = useState(false);
-  const [hover, hint] = useState("");
-  const item = nodes.get(id);
-  const parents = incoming.get(id) ?? [],
-    children = outgoing.get(id) ?? [];
-  const up = useMemo(() => trace(id, incoming), [incoming, id]);
-  const down = useMemo(() => trace(id, outgoing), [outgoing, id]);
-  const path = useMemo(() => {
-    const root = [...up.keys()].find((x) => !incoming.get(x)?.length);
-    const chain: string[] = [];
-    for (let x = root; x; x = up.get(x)) chain.push(x);
-    return chain;
-  }, [up, incoming]);
-  function role(c: Package) {
-    if (!incoming.get(c.purl)?.length && !outgoing.get(c.purl)?.length)
-      return "isolated";
-    if (!incoming.get(c.purl)?.length) return "root";
-    if (!outgoing.get(c.purl)?.length) return "leaf";
-    return "middle";
-  }
-  const matches = useMemo(
-    () =>
-      all.filter((c) => {
-        const text = (
-          c.name +
-          " " +
-          (c.version || "") +
-          " " +
-          c.purl
-        ).toLowerCase();
-        return (
-          text.includes(query.trim().toLowerCase()) &&
-          (filter === "all" ||
-            (filter === "unversioned" && !c.version) ||
-            (filter === "reported" && findings.get(c.purl)?.length) ||
-            (filter === "linked" &&
-              (incoming.get(c.purl)?.length || outgoing.get(c.purl)?.length)))
-        );
-      }),
-    [all, query, filter, findings, incoming, outgoing],
+    [panel, settings] = useState(false);
+  const [options, configure] = useState(defaults),
+    [paused, pause] = useState(false),
+    [full, fullscreen] = useState(false);
+  const [dark, theme] = useState(
+    () => localStorage.getItem("chainmap-theme") !== "light",
   );
-  const focusId = scope === "all" ? "" : id;
-
-  const route = scope === "route" ? path : null;
-  const visible = useMemo(() => {
-    const subset =
-      scope === "route"
-        ? route
-        : scope === "near"
-          ? [
-              focusId,
-              ...(incoming.get(focusId) || []),
-              ...(outgoing.get(focusId) || []),
-            ]
-          : null;
-    const ids = subset
-      ? Array.from(new Set(subset))
-      : matches.map((c) => c.purl);
-    const list = ids.slice(page * limit, (page + 1) * limit);
-    if (subset && focusId && !list.includes(focusId)) list.unshift(focusId);
-    const set = new Set(list);
-    const displayed = edges.filter(
-      (e) =>
-        set.has(e.source) &&
-        set.has(e.target) &&
-        (!route || route[route.indexOf(e.source) + 1] === e.target),
-    );
-    return { list, displayed, total: ids.length };
-  }, [scope, focusId, matches, edges, page, route, incoming, outgoing]);
-  function pick(ref: string) {
-    if (scope === "route" || !visible.list.includes(ref)) {
-      show("near");
-      move(0);
-    } else if (scope === "near") move(0);
-    select(ref);
-    hint("");
-  }
-  function reset() {
-    select("");
+  const [pinned, pins] = useState(new Set<string>()),
+    [page, move] = useState(0);
+  const shell = useRef<HTMLDivElement>(null),
+    canvas = useRef<HTMLCanvasElement>(null),
+    tip = useRef<HTMLDivElement>(null);
+  const renderer = useRef<ReturnType<typeof mount> | null>(null);
+  const selected = vertices.get(id);
+  const path = useMemo(() => graph.path(id), [graph, id]);
+  const route = useMemo(() => (scope === "path" ? path : []), [scope, path]);
+  function choose(key: string) {
+    select(key);
     show("all");
+    settings(false);
+    if (!key) {
+      search("");
+      renderer.current?.fit();
+    }
+  }
+  function jump(key: string) {
+    if (key === root) {
+      choose("");
+      return;
+    }
+    choose(key);
+    if (scope !== "all") show("neighbors");
     search("");
     filterBy("all");
     move(0);
-    hint("");
+    if (options.depth) configure({ ...options, depth: 0 });
+    requestAnimationFrame(() => renderer.current?.focus(key));
   }
-  useEffect(() => {
-    let cancelled = false;
-    setReady(false);
-    setFailed(false);
-    if (!box.current || !visible.list.length) return;
-    import("cytoscape")
-      .then(({ default: cy }) => {
-        if (cancelled || !box.current) return;
-        const g = cy({
-          container: box.current,
-          minZoom: 0.05,
-          maxZoom: 3,
-          boxSelectionEnabled: false,
-          elements: [
-            ...visible.list.map((ref) => {
-              const c = nodes.get(ref)!;
-              return {
-                data: {
-                  id: ref,
-                  label: c.name + "\n" + (c.version || "Unversioned"),
-                  color: findings.get(ref)?.length
-                    ? "#c26316"
-                    : role(c) === "isolated"
-                      ? "#576886"
-                      : role(c) === "root"
-                        ? "#5844cd"
-                        : "#007d79",
-                },
-              };
-            }),
-            ...visible.displayed.map((e) => ({ data: e })),
-            ...(flat
-              ? [
-                  {
-                    classes: "inventory",
-                    data: {
-                      id: "project",
-                      label: "Project inventory",
-                      color: "#4338a3",
-                    },
-                  },
-                  ...visible.list.map((target) => ({
-                    classes: "membership",
-                    data: { source: "project", target },
-                  })),
-                ]
-              : []),
-          ],
-          layout: { name: "preset" },
-          style: [
-            {
-              selector: "node",
-              style: {
-                shape: "round-rectangle",
-                width: 148,
-                height: 54,
-                "background-color": "#ffffff",
-                "border-width": 2,
-                "border-color": "data(color)",
-                label: "data(label)",
-                "text-wrap": "wrap",
-                "text-max-width": "136px",
-                "font-size": 14,
-                "font-weight": 600,
-                "text-valign": "center",
-                color: "#172641",
-              },
-            },
-            {
-              selector: "edge",
-              style: {
-                width: 2,
-                "curve-style": "bezier",
-                "target-arrow-shape": "triangle",
-                "target-arrow-color": "#375680",
-                "line-color": "#627fa5",
-                "arrow-scale": 1.25,
-              },
-            },
-            {
-              selector: "node.inventory",
-              style: {
-                "background-color": "#37307d",
-                color: "#fff",
-                "font-size": 14,
-              },
-            },
-            {
-              selector: "edge.membership",
-              style: {
-                "line-style": "dashed",
-                "target-arrow-shape": "none",
-                "line-color": "#7d79b6",
-                width: 2,
-              },
-            },
-            { selector: ".dim", style: { opacity: 0.4 } },
-            {
-              selector: "node.chosen",
-              style: {
-                "background-color": "#242d59",
-                color: "#ffffff",
-                "border-color": "#8f88fc",
-                "border-width": 4,
-              },
-            },
-            {
-              selector: "edge.incoming",
-              style: {
-                "line-color": "#6851d4",
-                "target-arrow-color": "#6851d4",
-                width: 3,
-              },
-            },
-            {
-              selector: "edge.outgoing",
-              style: {
-                "line-color": "#008880",
-                "target-arrow-color": "#008880",
-                width: 3,
-              },
-            },
-          ],
-        });
-        map.current = g;
-        const style =
-          layout === "tree" && visible.displayed.length
-            ? "breadthfirst"
-            : layout === "circle"
-              ? "circle"
-              : "grid";
-        g.layout({
-          name: style,
-          directed: true,
-          padding: 34,
-          avoidOverlap: true,
-          spacingFactor: 1.1,
-          fit: true,
-        } as import("cytoscape").LayoutOptions).run();
-        if (flat && style === "circle") {
-          const count = visible.list.length;
-          const radius = Math.max(240, count * 32);
-          g.getElementById("project").position({ x: 0, y: 0 });
-          visible.list.forEach((ref, i) => {
-            const a = (2 * Math.PI * i) / count;
-            g.getElementById(ref).position({
-              x: radius * Math.cos(a),
-              y: radius * Math.sin(a),
-            });
-          });
-        }
-        // Rectangular labels need less vertical separation than horizontal space.
-        if (style === "circle" || style === "breadthfirst") {
-          const positions = g.nodes().map((n) => ({ ...n.position() }));
-          let factor = 0.6;
-          for (const a of positions)
-            for (const b of positions) {
-              const dy = Math.abs(a.y - b.y);
-              if (dy > 0 && Math.abs(a.x - b.x) < 164)
-                factor = Math.max(factor, Math.min(1, 82 / dy));
-            }
-          g.nodes().positions((n, i) => ({
-            x: positions[i].x,
-            y: positions[i].y * factor,
-          }));
-        }
-        const fit = () => {
-          g.resize();
-          g.fit(undefined, 32);
-          if (g.zoom() > 1.2) {
-            g.zoom(1.2);
-            g.center();
-          }
-        };
-        fit();
-        const observer = new ResizeObserver(() => {
-          if (!cancelled) fit();
-        });
-        observer.observe(box.current);
-        g.on("destroy", () => observer.disconnect());
-        g.on("tap", "node", (e) =>
-          e.target.id() === "project" ? reset() : pick(e.target.id()),
-        );
-        g.on("tap", (e) => {
-          if (e.target === g) {
-            select("");
-            show("all");
-            move(0);
-          }
-        });
-        g.on("mouseover", "node", (e) =>
-          hint(nodes.get(e.target.id())?.purl ?? ""),
-        );
-        g.on("mouseover", "edge", (e) =>
-          hint(
-            flat
-              ? "Listed in " +
-                  data.report.project +
-                  " · " +
-                  nodes.get(e.target.target().id())?.name
-              : nodes.get(e.target.source().id())?.name +
-                  " depends on " +
-                  nodes.get(e.target.target().id())?.name,
-          ),
-        );
-        g.on("mouseout", () => hint(""));
-        setReady(true);
-      })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
-      });
-    return () => {
-      cancelled = true;
-      map.current?.destroy();
-      map.current = null;
-    };
-  }, [visible, layout, nodes, findings]);
-  useEffect(() => {
-    const g = map.current;
-    if (!g || !ready) return;
-    g.batch(() => {
-      g.elements().removeClass("dim chosen incoming outgoing");
-      const n = g.getElementById(id);
-      if (!id || !n.length) return;
-      n.addClass("chosen");
-      if (scope === "all" && n.degree() > 0)
-        g.elements().difference(n.closedNeighborhood()).addClass("dim");
-      n.incomers("edge").addClass("incoming");
-      n.outgoers("edge").addClass("outgoing");
-    });
-  }, [ready, id, scope]);
-  function zoom(scale: number) {
-    const g = map.current;
-    if (!g) return;
-    if (!scale) {
-      g.fit(undefined, 32);
-      return;
+  function reset() {
+    choose("");
+    filterBy("all");
+    move(0);
+    configure(defaults);
+    pause(false);
+    arrange("force");
+    pins(new Set());
+    renderer.current?.reset();
+  }
+  const allowed = useMemo(
+    () =>
+      packages.filter((n) => {
+        if (options.depth && (n.level == null || n.level > options.depth))
+          return false;
+        if (filter === "all" || filter === role(n)) return true;
+        if (filter === "linked")
+          return !!(n.parents.length + n.children.length);
+        if (filter === "unversioned") return !n.version;
+        if (filter === "reported")
+          return n.hits.some((i) => rows[i].status !== "fixed");
+        if (risks.some((r) => r === filter)) return n.risk === filter;
+        return n.hits.some((i) => rows[i].status === filter);
+      }),
+    [packages, rows, filter, options.depth],
+  );
+  const matches = useMemo(
+    () => allowed.filter((n) => n.text.includes(query.trim().toLowerCase())),
+    [allowed, query],
+  );
+  const found = query.trim() ? (matches[0]?.id ?? "") : "";
+  const hasMatches = matches.length > 0;
+  const neighborhood = scope === "neighbors" ? selected : undefined;
+  const visible = useMemo(() => {
+    if (!hasMatches) return [];
+    if (neighborhood) {
+      const keys = new Set([
+        neighborhood.id,
+        ...neighborhood.parents,
+        ...neighborhood.children,
+      ]);
+      return [project, ...allowed.filter((v) => keys.has(v.id))];
     }
-    g.zoom({
-      level: g.zoom() * scale,
-      renderedPosition: { x: g.width() / 2, y: g.height() / 2 },
+    return [project, ...allowed];
+  }, [allowed, hasMatches, neighborhood, project]);
+  const visibleLinks = useMemo(() => {
+    const shown = new Set(visible);
+    return links.filter((e) => shown.has(e.source) && shown.has(e.target));
+  }, [visible, links]);
+  const list =
+    scope === "all"
+      ? matches
+      : scope === "path"
+        ? path.filter((k) => k !== root).map((k) => vertices.get(k)!)
+        : visible.filter((n) => n !== project);
+  const slice = list.slice(page * 80, page * 80 + 80);
+  useEffect(() => {
+    if (!canvas.current || !tip.current) return;
+    const instance = mount(canvas.current, tip.current, graph, choose);
+    renderer.current = instance;
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") choose("");
+    };
+    const resize = () =>
+      fullscreen(document.fullscreenElement === shell.current);
+    window.addEventListener("keydown", escape);
+    document.addEventListener("fullscreenchange", resize);
+    return () => {
+      instance.destroy();
+      renderer.current = null;
+      window.removeEventListener("keydown", escape);
+      document.removeEventListener("fullscreenchange", resize);
+    };
+  }, [graph]);
+  useEffect(() => {
+    renderer.current?.update({
+      nodes: visible,
+      layout,
+      options,
+      dark,
+      paused,
+      selected: id,
+      route,
+      search: found,
     });
+  }, [visible, layout, options, dark, paused, id, route, found]);
+  function scopeTo(mode: string) {
+    show(mode);
+    search("");
+    filterBy("all");
+    move(0);
+    if (options.depth) configure({ ...options, depth: 0 });
+    if (mode !== "path") requestAnimationFrame(() => renderer.current?.fit());
   }
-  function related(ids: string[], label: string) {
+  function tool(
+    label: string,
+    Icon: typeof Plus,
+    fn: () => void,
+    pressed?: boolean,
+  ) {
+    return (
+      <button
+        title={label}
+        aria-label={label}
+        aria-pressed={pressed}
+        onClick={fn}
+      >
+        <Icon />
+      </button>
+    );
+  }
+  function neighbors(ids: string[], title: string) {
     return (
       <div className="neighbors">
         <b>
-          {label} · {ids.length}
+          {title} ({ids.length})
         </b>
         {ids.length ? (
-          ids.map((x) => (
-            <button key={x} onClick={() => pick(x)}>
-              {nodes.get(x)?.name}{" "}
-              <small>{nodes.get(x)?.version || "Unversioned"}</small>
-              <ArrowRight />
+          ids.map((key) => (
+            <button key={key} onClick={() => jump(key)}>
+              {vertices.get(key)?.name} {vertices.get(key)?.version}
+              <ChevronRight />
             </button>
           ))
         ) : (
-          <small>None recorded in this inventory.</small>
+          <small>None recorded</small>
         )}
       </div>
     );
   }
-  if (!all.length)
+  function inspector(v: Vertex) {
+    const labels = [...new Set(v.hits.map((i) => rows[i].status))];
+    return (
+      <>
+        <div className="cmLine">
+          <small>PACKAGE DETAILS</small>
+          <div>
+            {tool(
+              pinned.has(id) ? "Unpin package" : "Pin package",
+              Pin,
+              () => {
+                renderer.current?.pin(v);
+                const next = new Set(pinned);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                pins(next);
+              },
+              pinned.has(id),
+            )}
+            {tool("Clear focus", X, () => choose(""))}
+          </div>
+        </div>
+        <h2>{v.name}</h2>
+        <code>
+          {v.version ?? "Version unknown"} ·{" "}
+          {v.id.startsWith("pkg:pypi/") ? "PyPI" : v.id.split("/")[0].slice(4)}
+        </code>
+        <div className="cmMeta">
+          <span>{role(v)}</span>
+          <span>Depth {v.level ?? "unknown"}</span>
+        </div>
+        <p>
+          {v.name} has {v.parents.length} recorded parent
+          {v.parents.length === 1 ? "" : "s"} and {v.children.length} direct{" "}
+          {v.children.length === 1 ? "dependency" : "dependencies"}.
+        </p>
+        <button
+          className="cmAction"
+          onClick={() => scopeTo(scope === "all" ? "neighbors" : "all")}
+        >
+          {scope === "all" ? "Focus on neighbors" : "Show full map"}
+        </button>
+        {path.length > 0 ? (
+          <div className="depPath">
+            <b>Shortest recorded path</b>
+            {path[0] !== root && (
+              <small style={{ display: "block" }}>
+                From a recorded top-level package
+              </small>
+            )}
+            <p>{path.map((k) => vertices.get(k)!.name).join(" → ")}</p>
+            <button onClick={() => scopeTo("path")}>
+              <Route /> Show path
+            </button>
+          </div>
+        ) : (
+          <p>
+            No verified dependency path. Inventory membership alone does not
+            establish a dependency.
+          </p>
+        )}
+        {path.length > 0 && (
+          <small>
+            Dependency links alone do not establish code reachability.
+          </small>
+        )}
+        <details open key={id}>
+          <summary>Explore dependencies</summary>
+          {neighbors(v.parents, "Required by")}
+          {neighbors(v.children, "Depends on")}
+        </details>
+        <div className="cmLine">
+          <b>Findings · {v.hits.length || (v.checked ? "0" : "Unknown")}</b>
+          <small>{labels.join(", ") || "Reachability unknown"}</small>
+        </div>
+        {!v.hits.length && (
+          <p>
+            {v.checked
+              ? "No known findings for this version."
+              : "No matching evidence available."}
+          </p>
+        )}
+        {v.hits.map((i) => {
+          const f = rows[i];
+          return (
+            <div className="cmFinding" key={i}>
+              <strong>
+                <i style={{ background: colors[severity(f)] }} />
+                {severity(f)} · CVSS {f.cvss ?? "unknown"}
+              </strong>
+              <p>{[f.id, ...(f.aliases ?? [])].join(" · ")}</p>
+              <small>
+                EPSS{" "}
+                {f.epss == null ? "unknown" : (f.epss * 100).toFixed(2) + "%"} ·
+                KEV {f.kev == null ? "unknown" : f.kev ? "listed" : "unlisted"}
+              </small>
+              <small>
+                Verdict: {f.status} · Fix: {f.upgrade ?? "unknown"}
+              </small>
+              {["Risk Court", "Evidence Paths", "FixGuide"].map((name, j) => (
+                <button
+                  key={name}
+                  onClick={() => {
+                    if (document.fullscreenElement)
+                      void document.exitFullscreen();
+                    onFinding(i, [3, 4, 6][j]);
+                  }}
+                >
+                  Open {name} <ArrowUpRight />
+                </button>
+              ))}
+            </div>
+          );
+        })}
+      </>
+    );
+  }
+  if (!packages.length)
     return (
       <article>
         <h2>Inventory needed</h2>
         <p>
-          Attach a lockfile, requirements file or CycloneDX inventory to explore
-          dependencies.
+          Attach a manifest, lockfile or CycloneDX file to explore dependencies.
         </p>
         <button onClick={onImport}>Import a manifest</button>
       </article>
     );
   return (
-    <article className="chain">
-      <div className="line">
-        <h2>Dependency graph</h2>
-        <small>
-          {all.length} components · {edges.length} declared links
-        </small>
-      </div>
-      <p>
-        {edges.length
-          ? "An arrow from A to B means A declares B as a dependency. Select a package to follow the links."
-          : all.length > 0
-            ? "Dashed lines connect this project to packages in its inventory. Import a lockfile (uv.lock, poetry.lock) or CycloneDX to show solid dependency arrows between packages."
-            : "Import requirements.txt or a lockfile to explore dependencies."}
-      </p>
-      <div className="mapTools">
-        <div>
+    <div className="cm" data-theme={dark ? "dark" : "light"} ref={shell}>
+      <div className="cmBar">
+        <div className="cmSearch">
           <Search />
           <input
-            aria-label="Search packages"
-            placeholder="Search by package or version"
             type="search"
+            aria-label="Search packages"
+            placeholder="Package, version, CVE or GHSA"
             value={query}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && found) jump(found);
+            }}
             onChange={(e) => {
-              search(e.target.value);
-              move(0);
               select("");
               show("all");
+              search(e.target.value);
+              move(0);
             }}
           />
         </div>
@@ -481,237 +396,250 @@ export function ChainMap({
           aria-label="Filter packages"
           value={filter}
           onChange={(e) => {
-            filterBy(e.target.value);
-            move(0);
             select("");
             show("all");
+            filterBy(e.target.value);
+            move(0);
           }}
         >
-          <option value="all">All packages</option>
-          <option value="linked">With links</option>
-          <option value="unversioned">Version unknown</option>
-          <option value="reported">With findings</option>
+          {Object.entries(filters).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+          <optgroup label="Highest active severity">
+            {risks.map((k) => (
+              <option key={k} value={k}>
+                {legend(k)}
+              </option>
+            ))}
+          </optgroup>
         </select>
         <select
           aria-label="Graph layout"
           value={layout}
           onChange={(e) => arrange(e.target.value)}
         >
-          <option value="grid">Grid</option>
-          <option value="tree" disabled={!edges.length}>
-            Hierarchy
-          </option>
-          <option value="circle">Circle</option>
+          <option value="force">Force-directed</option>
+          <option value="tree">Hierarchical</option>
+          <option value="circle">Radial</option>
+          <option value="risk">Risk clusters</option>
         </select>
-        <button onClick={reset}>Reset map</button>
+        {tool(dark ? "Light theme" : "Dark theme", dark ? Sun : Moon, () => {
+          theme(!dark);
+          localStorage.setItem("chainmap-theme", dark ? "light" : "dark");
+        })}
       </div>
-      <div className="mapArea">
-        <div>
-          <div className="mapBox">
-            <div ref={box} className="canvas" />
-            {(!visible.list.length || failed) && (
-              <div className="noMap">
-                {failed
-                  ? "Graph unavailable. Explore the package list below."
-                  : "No packages match. Try another search or reset the map."}
+      <div className="cmBody">
+        <div className="cmStage">
+          <div className="canvas">
+            <canvas
+              ref={canvas}
+              aria-label="Dependency network. Select packages from the package list for keyboard access."
+            />
+            <div className="cmTip" ref={tip} hidden />
+            <div className="cmTools">
+              {tool("Zoom in", Plus, () => renderer.current?.scale(1.3))}
+              {tool("Zoom out", Minus, () => renderer.current?.scale(0.77))}
+              {tool("Fit graph", Scan, () => renderer.current?.fit())}
+              {tool("Reset map", RotateCcw, reset)}
+              {tool(
+                full ? "Exit fullscreen" : "Fullscreen",
+                full ? Minimize : Maximize,
+                () => {
+                  if (full) void document.exitFullscreen();
+                  else void shell.current?.requestFullscreen();
+                },
+              )}
+              {tool(
+                paused ? "Resume physics" : "Pause physics",
+                paused ? Play : Pause,
+                () => pause(!paused),
+                paused,
+              )}
+              {tool(
+                "Toggle package labels",
+                Tags,
+                () => configure({ ...options, labels: !options.labels }),
+                options.labels,
+              )}
+              {tool("Download graph", Download, () =>
+                renderer.current?.exportPNG(),
+              )}
+              {tool(
+                "Graph settings",
+                SlidersHorizontal,
+                () => settings(!panel),
+                panel,
+              )}
+            </div>
+            {panel && (
+              <div className="cmPrefs">
+                <div className="cmLine">
+                  <b>Graph settings</b>
+                  {tool("Close settings", X, () => settings(false))}
+                </div>
+                {sliders.map(([key, name, min, max, step]) => (
+                  <label key={key}>
+                    {name}
+                    <output>
+                      {key === "depth" && !options.depth ? "All" : options[key]}
+                    </output>
+                    <input
+                      type="range"
+                      aria-label={name}
+                      min={min}
+                      max={
+                        key === "depth"
+                          ? Math.max(1, ...packages.map((n) => n.level ?? 0))
+                          : max
+                      }
+                      step={step}
+                      value={options[key]}
+                      disabled={key === "depth" && !project.children.length}
+                      title={
+                        key === "depth" && !project.children.length
+                          ? "No verified project root links"
+                          : name
+                      }
+                      onChange={(e) => {
+                        configure({ ...options, [key]: +e.target.value });
+                        if (key === "depth") {
+                          select("");
+                          show("all");
+                          move(0);
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={options.labels}
+                    onChange={() =>
+                      configure({ ...options, labels: !options.labels })
+                    }
+                  />{" "}
+                  Show package labels
+                </label>
               </div>
             )}
-            <div className="controls">
-              {[
-                ["Zoom in", Plus, 1.3],
-                ["Zoom out", Minus, 0.75],
-                ["Fit graph", Maximize2, 0],
-              ].map(([label, Icon, scale]: any) => (
-                <button
-                  key={label}
-                  title={label}
-                  aria-label={label}
-                  disabled={!ready}
-                  onClick={() => zoom(scale)}
-                >
-                  <Icon />
-                </button>
-              ))}
-              <button
-                aria-label="Download graph"
-                title="Download graph"
-                disabled={!ready}
-                onClick={() => {
-                  if (map.current) {
-                    const a = document.createElement("a");
-                    a.href = map.current.png({
-                      bg: "#fff",
-                      full: true,
-                      maxWidth: 2400,
-                      maxHeight: 2000,
-                    });
-                    a.download = "chainmap.png";
-                    a.click();
-                  }
-                }}
-              >
-                <Download />
-              </button>
+            {!matches.length && (
+              <div className="cmEmpty">
+                No packages match.{" "}
+                <button onClick={reset}>Reset filters</button>
+              </div>
+            )}
+            <div className="cmCaption">
+              <GraphIcon />
+              {packages.length} components · {declared} declared links
             </div>
           </div>
-          <div className="line">
-            <small>
-              {hover ||
-                "Showing " +
-                  visible.list.length +
-                  " of " +
-                  visible.total +
-                  " packages · " +
-                  (flat
-                    ? visible.list.length + " inventory lines"
-                    : visible.displayed.length + " visible links")}
-            </small>
-            {visible.total > limit && (
-              <div>
-                <button
-                  disabled={!page}
-                  onClick={() => {
-                    select(scope === "all" ? "" : id);
-                    move(page - 1);
-                  }}
-                >
-                  Previous
-                </button>
-                <button
-                  disabled={(page + 1) * limit >= visible.total}
-                  onClick={() => {
-                    select(scope === "all" ? "" : id);
-                    move(page + 1);
-                  }}
-                >
-                  Next
-                </button>
-                {visible.total > (page + 1) * limit && (
-                  <small className="hint">
-                    Some links connect to packages on other pages
-                  </small>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="mapLegend">
-            <span>Top level</span>
-            <span>Dependency</span>
-            <span>No links</span>
-            <span>Reported finding</span>
-          </div>
-          <div className="packageList">
-            {visible.list.map((ref) => (
-              <button
-                key={ref}
-                aria-pressed={id === ref}
-                onClick={() => pick(ref)}
-              >
-                {nodes.get(ref)?.name}{" "}
-                <small>{nodes.get(ref)?.version || "Unversioned"}</small>
-              </button>
+          <div className="cmLegend">
+            {risks.map((k) => (
+              <span key={k}>
+                <i style={{ background: colors[k] }} />
+                {legend(k)}
+              </span>
             ))}
           </div>
         </div>
-        <div className="inspector">
-          {item ? (
-            <>
-              <small>SELECTED PACKAGE</small>
-              <h2>{item.name}</h2>
-              <code>{item.version || "Version unknown"}</code>
-              <p>
-                {item.name} has {parents.length} recorded parent{" "}
-                {parents.length === 1 ? "package" : "packages"} and{" "}
-                {children.length} direct{" "}
-                {children.length === 1 ? "dependency" : "dependencies"}.{" "}
-                {down.size > children.length &&
-                  "It also depends indirectly on " +
-                    (down.size - children.length) +
-                    " other packages."}
-              </p>
-              {!item.version && (
-                <p>
-                  OSV matching needs an exact version. Import a lockfile or
-                  pinned requirements.
-                </p>
-              )}
-              {findings.get(id)?.map((i) => (
-                <button
-                  key={i}
-                  className="findingLink"
-                  onClick={() => onFinding(i)}
-                >
-                  {data.report.rows[i].id} · {data.report.rows[i].status} ↗
-                </button>
-              ))}
-              {path.length > 0 && (
-                <div className="depPath">
-                  <b>Shortest recorded path</b>
-                  <p>{path.map((x) => nodes.get(x)?.name).join(" → ")}</p>
-                  <button
-                    onClick={() => {
-                      search("");
-                      filterBy("all");
-                      show("route");
-                      move(0);
-                    }}
-                  >
-                    Show path
-                  </button>
-                </div>
-              )}
-              {!path.length && parents.length > 0 && (
-                <p>
-                  No top-level path was found. The recorded links may contain a
-                  cycle.
-                </p>
-              )}
-              {parents.length + children.length > 0 && (
-                <button
-                  className="focus"
-                  onClick={() => {
-                    search("");
-                    filterBy("all");
-                    show(scope === "near" ? "all" : "near");
-                    move(0);
-                  }}
-                >
-                  {scope === "near" ? "Show full map" : "Focus on neighbors"}
-                </button>
-              )}
-              {related(parents, "Required by")}
-              {related(children, "Depends on")}
-            </>
+        <section className="cmSide" key={id} aria-label="Package inspector">
+          {selected ? (
+            inspector(selected)
           ) : (
             <>
-              <Network />
-              <h3>Explore a package</h3>
+              <div className="cmLine">
+                <small>PROJECT INVENTORY</small>
+                <Boxes />
+              </div>
+              <h2>{project.name}</h2>
+              <div className="cmNumbers">
+                <div>
+                  <strong>{packages.length}</strong>Packages
+                </div>
+                <div>
+                  <strong>
+                    {packages.reduce((a, n) => a + n.hits.length, 0)}
+                  </strong>
+                  Findings
+                </div>
+              </div>
+              <div className="cmLine">
+                <b>Packages</b>
+                <small>{matches.length} visible</small>
+              </div>
               <p>
-                Click a node or choose its name below the graph. Drag nodes to
-                arrange the view. Scroll to zoom.
+                Hover to trace links. Click a package to inspect its
+                neighborhood.
               </p>
-              <b>How to read this map</b>
+              <div className="cmIndex">
+                {slice.map((n) => (
+                  <button key={n.id} onClick={() => jump(n.id)}>
+                    <i style={{ background: colors[n.risk] }} />
+                    {n.name}
+                    <code>{n.version ?? "—"}</code>
+                    <span>{n.hits.length || (n.checked ? "0" : "—")}</span>
+                    <ChevronRight />
+                  </button>
+                ))}
+              </div>
               <p>
-                Top-level packages have outgoing links and no recorded parents.
-                Isolated packages have no recorded links.
-              </p>
-              <p>
-                Orange marks a matching finding for the same version. Other
-                colors describe relationships only.
+                {declared
+                  ? "Arrows show declared dependencies. A dependency path does not prove code reachability."
+                  : "Relationships unresolved. Dashed lines show inventory membership only. Import a lockfile or CycloneDX for declared links."}
               </p>
             </>
           )}
-        </div>
+        </section>
       </div>
-      <details>
-        <summary>Component list</summary>
-        {all.map((c) => (
-          <p key={c.purl}>{c.purl}</p>
+      <div className="cmFooter">
+        <div className="cmLine">
+          <small>
+            Showing {slice.length} of {list.length} packages ·{" "}
+            {visibleLinks.filter((l) => l.dashed).length} inventory lines
+          </small>
+          {list.length > 80 && (
+            <div>
+              <button disabled={!page} onClick={() => move(page - 1)}>
+                Previous
+              </button>{" "}
+              <button
+                disabled={(page + 1) * 80 >= list.length}
+                onClick={() => move(page + 1)}
+              >
+                Next
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="packageList">
+          {slice.map((n) => (
+            <button
+              aria-pressed={n.id === id}
+              key={n.id}
+              onClick={() => jump(n.id)}
+            >
+              {n.name} <small>{n.version ?? "Unversioned"}</small>
+            </button>
+          ))}
+        </div>
+        <small>
+          Node fill: purple project · blue direct · teal transitive · slate
+          unresolved · gray unscanned. Rings show severity. Dashed lines are
+          membership only.
+        </small>
+        <details>
+          <summary>Component list</summary>
+          {packages.map((n) => (
+            <p key={n.id}>{n.id}</p>
+          ))}
+        </details>
+        {data.notes?.map((note) => (
+          <small key={note}>{note}</small>
         ))}
-      </details>
-      {data.notes?.map((note) => (
-        <small key={note}>{note}</small>
-      ))}
-    </article>
+      </div>
+    </div>
   );
 }

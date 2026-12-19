@@ -57,7 +57,7 @@ export function Guide({
         .map((d) => d.ref)
     : [];
   const path =
-    data.source !== "OSV" &&
+    (data.source !== "OSV" || !!f.symbol) &&
     ["reachable", "exposed"].includes(f.status) &&
     f.path.length > 1;
   const evidence = path ? "Reported path" : "Evidence notes";

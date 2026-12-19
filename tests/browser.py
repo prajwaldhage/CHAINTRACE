@@ -263,6 +263,36 @@ def check(page, url):
     page.get_by_label("Revision", exact=True).fill("build-10")
     page.get_by_label("Or uv.lock").set_input_files("examples/uv.lock")
     visible("Inventory saved")
+    page.get_by_label("Revision", exact=True).fill("build-11")
+    # Hold the request so the pending state can be tested without timing races.
+    page.evaluate("""() => {
+      const original = window.fetch.bind(window);
+      window.scanCalls = 0;
+      const gate = new Promise(resolve => window.finishScan = resolve);
+      window.fetch = async (...args) => {
+        if (String(args[0]).endsWith("/api/scan")) {
+          window.scanCalls++;
+          await gate;
+        }
+        return original(...args);
+      };
+    }""")
+    apply = page.get_by_role("button", name="Apply revision settings", exact=True)
+    apply.evaluate("button => { button.click(); button.click(); }")
+    page.wait_for_url("**/#Overview")
+    progress = page.locator(".revisionProgress")
+    visible("OSV scan in progress")
+    assert progress.locator("svg").is_visible()
+    assert "build-11" in progress.inner_text()
+    assert not page.locator(".stats").count()
+    click("Repositories")
+    assert apply.is_disabled()
+    click("Overview")
+    assert page.evaluate("window.scanCalls") == 1
+    page.evaluate("window.finishScan()")
+    progress.wait_for(state="detached")
+    visible("Inventory saved")
+    assert page.locator("header code").inner_text() == "build-11"
     click("WatchTower")
     visible("Sample · build-10")
     page.locator("button.history").filter(has_text="storefront").first.click()

@@ -1,6 +1,9 @@
 """Read declared dependencies without installing anything or running project code."""
 
 import json
+import logging
+import os
+from concurrent.futures import ThreadPoolExecutor
 import re
 import tomllib
 from time import sleep
@@ -18,6 +21,8 @@ from packaging.version import Version
 
 def parse_manifest(filename, text):
     packages = []
+    direct = []
+    local_roots = []
     notes = []
     filename = filename.lower()
     text = text.lstrip("\ufeff")
@@ -44,6 +49,9 @@ def parse_manifest(filename, text):
             if isinstance(deps, dict):
                 deps = [{"name": k} for k in deps if k != "python"]
             packages.append((p["name"], p.get("version"), deps))
+            source = p.get("source")
+            if isinstance(source, dict) and (source.get("editable") == "." or source.get("virtual") == "."):
+                local_roots.append(len(packages) - 1)
         notes.append(
             "Lockfile includes all recorded environments. Conditional dependencies may differ at runtime."
         )
@@ -53,6 +61,10 @@ def parse_manifest(filename, text):
             raise ValueError("Expected CycloneDX JSON")
         refs = {c["bom-ref"]: c for c in bom["components"] if "bom-ref" in c}
         edges = {e["ref"]: e.get("dependsOn", []) for e in bom.get("dependencies", [])}
+        project_ref = (bom.get("metadata") or {}).get("component", {}).get("bom-ref")
+        if project_ref and project_ref not in refs:
+            direct = [refs[k] for k in edges.get(project_ref, []) if k in refs
+                      and refs[k].get("purl", "").startswith("pkg:pypi/")]
         for c in bom["components"]:
             if not c.get("purl", "").startswith("pkg:pypi/"):
                 notes.append("Skipped components without PyPI package URLs.")
@@ -127,6 +139,17 @@ def parse_manifest(filename, text):
             else:
                 ambiguous_count += 1
                 notes.append("Some ambiguous or unresolved dependencies were omitted.")
+    project_links = set(components) if filename == "pyproject.toml" else set()
+    for dep in direct:
+        version = str(Version(dep["version"])) if dep.get("version") else None
+        matches = [ref for v, ref in by_name[canonicalize_name(dep["name"])] if v == version]
+        if len(matches) == 1:
+            project_links.add(matches[0])
+    for index in local_roots:
+        name, version, _ = packages[index]
+        for v, ref in by_name[canonicalize_name(name)]:
+            if v == (str(Version(version)) if version else None):
+                project_links.update(graph[ref])
     missing = sum("version" not in c for c in components.values())
     if ambiguous_count:
         notes.append(f"{ambiguous_count} links omitted: ambiguous or unresolved.")
@@ -135,6 +158,7 @@ def parse_manifest(filename, text):
             f"{missing} packages have no exact version. They are included in ChainMap and skipped for OSV. Import a lockfile or pinned requirements to check them."
         )
     return {
+        **({"projectDependencies": sorted(project_links)} if project_links else {}),
         "bom": {
             "bomFormat": "CycloneDX",
             "specVersion": "1.5",
@@ -149,6 +173,7 @@ def parse_manifest(filename, text):
 
 def osv_request(client, method, endpoint, **kwargs):
     for attempt in range(3):
+        delay = 0.25 * 2**attempt
         try:
             response = client.request(method, "https://api.osv.dev/v1/" + endpoint, **kwargs)
             if response.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
@@ -159,7 +184,13 @@ def osv_request(client, method, endpoint, **kwargs):
         except httpx.TransportError:
             if attempt == 2:
                 raise
-        sleep(0.25 * 2**attempt)
+        else:
+            retry = response.headers.get("Retry-After", "")
+            if retry.isdecimal():
+                if int(retry) > 30:
+                    response.raise_for_status()
+                delay = max(delay, int(retry))
+        sleep(delay)
 
 
 def enrich(row, record):
@@ -197,53 +228,105 @@ def enrich(row, record):
                     active = False
 
 
-def advisories(bom, client=None):
-    """OSV matches exact versions. Merge overlapping alias sets per component."""
-    if len(bom["components"]) > 60:
-        raise ValueError("Online review supports up to 60 packages per manifest")
-    if client is None:
-        with httpx.Client(timeout=10, trust_env=False) as session:
-            return advisories(bom, session)
-    cache, rows = {}, []
-    truncated = False
-    for c in bom["components"]:
-        query = {"package": {"name": c["name"], "ecosystem": "PyPI"}, "version": c["version"]}
-        data = osv_request(client, "POST", "querybatch", json={"queries": [query]})
-        results = data.get("results")
-        if not isinstance(results, list) or len(results) != 1:
-            raise ValueError("Incomplete OSV response")
-        result = results[0]
-        if result.get("next_page_token") or "error" in result:
-            raise ValueError("Incomplete OSV response")
-        groups = []
-        for entry in result.get("vulns", []):
-            aid = entry["id"]
+def osv_records(client, component, records):
+    """Fetch complete records for an exact PyPI coordinate, following OSV cursors."""
+    query = {"package": {"ecosystem": "PyPI", "name": component["name"]},
+             "version": component["version"]}
+    tokens = set()
+    while True:
+        if len(tokens) >= 100:
+            raise ValueError("OSV pagination limit exceeded")
+        page = osv_request(client, "POST", "query", json=query)
+        if "results" in page or not isinstance(page.get("vulns", []), list):
+            raise ValueError("Unexpected OSV query response")
+        for record in page.get("vulns", []):
+            aid = record["id"]
             if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", aid):
                 raise ValueError("Unexpected advisory ID from OSV")
-            if aid not in cache and len(cache) < 50:
-                detail = osv_request(client, "GET", "vulns/" + aid)
-                if detail.get("id", aid) != aid or not (detail.get("affected") or detail.get("withdrawn")):
-                    raise ValueError("Incomplete OSV details")
-                cache[aid] = detail
-            if aid not in cache:
-                truncated = True
-            record = cache.get(aid, {})
             if record.get("withdrawn"):
                 continue
-            ids = {aid, *record.get("aliases", [])}
-            records = {aid: record}
-            for known, details in groups.copy():
-                if ids & known:
-                    groups.remove((known, details))
-                    ids.update(known)
-                    records.update(details)
-            groups.append((ids, records))
-        for ids, records in groups:
-            aid = min(records)
-            row = dict(id=aid, aliases=sorted(ids - {aid}), name=c["name"], version=c["version"],
-                       status="unknown", source="OSV", ranges=[], upgrade=None,
-                       path=["OSV package match", records[aid].get("summary") or aid])
-            for key in sorted(records):
-                enrich(row, records[key])
-            rows.append(row)
-    return {"rows": rows, "truncated": truncated}
+            if not any(
+                a.get("package", {}).get("ecosystem") == "PyPI"
+                and canonicalize_name(a["package"]["name"]) == component["name"]
+                for a in record.get("affected", [])
+            ):
+                raise ValueError("Incomplete or mismatched OSV record")
+            records[aid] = record
+        token = page.get("next_page_token")
+        if not token:
+            return
+        if not isinstance(token, str) or token in tokens:
+            raise ValueError("Invalid OSV pagination cursor")
+        tokens.add(token)
+        query = dict(query, page_token=token)
+
+
+def component_rows(c, records):
+    rows, groups = [], []
+    for aid, record in records.items():
+        ids = {aid, *record.get("aliases", [])}
+        members = {aid}
+        for known, others in groups.copy():
+            if ids & known:
+                groups.remove((known, others))
+                ids.update(known)
+                members.update(others)
+        groups.append((ids, members))
+    for ids, members in groups:
+        aid = min(members)
+        row = dict(id=aid, aliases=sorted(ids - {aid}), name=c["name"], version=c["version"],
+                   status="unknown", source="OSV", ranges=[], upgrade=None,
+                   path=["OSV package match", records[aid].get("summary") or aid])
+        for key in sorted(members):
+            enrich(row, records[key])
+        rows.append(row)
+    return rows
+
+
+def advisories(bom, client=None, progress=None):
+    """Fetch in bounded batches. Cache only within a scan so rescans are fresh."""
+    if client is None:
+        with httpx.Client(timeout=10, trust_env=False) as session:
+            return advisories(bom, session, progress)
+
+    def lookup(component):
+        records = {}
+        error = None
+        try:
+            osv_records(client, component, records)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            error = exc
+        try:
+            items = component_rows(component, records)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return [], len(records), exc
+        if error:
+            for row in items:
+                row["reasonCode"] = "ADVISORY_NOT_ENRICHED"
+        return items, len(records), error
+
+    unique = {(c["name"], c["version"]): c for c in bom["components"]}
+    components = list(unique.values())
+    batch = max(1, min(8, int(os.getenv("CHAINTRACE_OSV_BATCH_SIZE", "4"))))
+    rows, failures = [], []
+    raw_count = 0
+    with ThreadPoolExecutor(max_workers=batch) as pool:
+        for start in range(0, len(components), batch):
+            chunk = components[start:start + batch]
+            for c, (items, count, error) in zip(chunk, pool.map(lookup, chunk)):
+                if error:
+                    if not items and len(components) == 1 and isinstance(error, ValueError):
+                        raise error
+                    reason = type(error).__name__
+                    if isinstance(error, httpx.HTTPStatusError):
+                        reason = f"HTTP {error.response.status_code}"
+                    failures.append(dict(name=c["name"], version=c["version"],
+                                         code="ADVISORY_NOT_ENRICHED", reason=reason))
+                rows.extend(items)
+                raw_count += count
+            counters = dict(processed=start + len(chunk), total=len(components),
+                            failures=len(failures), records=raw_count, findings=len(rows))
+            logging.info("osv_batch %s", json.dumps(counters))
+            if progress:
+                progress(**counters)
+    return dict(rows=rows, truncated=bool(failures), recordCount=raw_count, failures=failures)

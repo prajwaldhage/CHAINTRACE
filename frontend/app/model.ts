@@ -3,6 +3,13 @@ export type Row = {
   id: string;
   version: string;
   path: string[];
+  rationale?: string;
+  reasonCode?: string;
+  analysisStatus?: string;
+  reachability?: string;
+  dataFlow?: string;
+  analyzedAt?: string;
+  symbol?: string;
   previous: string;
   status: string;
   awake: boolean;
@@ -32,8 +39,16 @@ export type Scan = {
   head: { findings: Row[] };
   base: { findings: Row[] };
   notes?: string[];
+  lookupFailures?: {name: string; version: string; code: string; reason: string}[];
+  analysis?: { parsed: number };
+  diagnostics?: {
+    discovered: number; parsed: number; skipped: number; dependencies: number;
+    records: number; findings: number; mapped: number; checks: number;
+    paths: number; flows: number; classified: number; unknownReasons: Record<string, number>;
+  };
   snippets?: string[];
   manifestName?: string;
+  projectDependencies?: string[];
   bom?: {
     components: { name: string; version?: string; purl: string }[];
     dependencies: { ref: string; dependsOn: string[] }[];

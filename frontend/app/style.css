@@ -582,6 +582,30 @@ hr {
   }
 }
 
+.revisionProgress {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 22px;
+  border: 1px solid #d2d7fc;
+  border-radius: 14px;
+  background: #eef0ff;
+  color: #363483;
+  overflow-wrap: anywhere;
+}
+.revisionProgress strong { display: block; font-size: 17px; margin-bottom: 4px; }
+.revisionProgress small { color: #505c78; }
+.revisionProgress svg {
+  width: 30px;
+  height: 30px;
+  color: var(--accent);
+  animation: revisionSpin 1s linear infinite;
+}
+@keyframes revisionSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .revisionProgress svg { animation: none; }
+}
 .liveStatus {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   font-size: 12px; font-weight: 600; color: #854d0e;

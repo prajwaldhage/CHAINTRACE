@@ -1,6 +1,7 @@
 """CHAINTRACE FastAPI Application"""
 
 import asyncio
+from collections import Counter
 import logging
 import json
 import os
@@ -10,6 +11,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import httpx
@@ -20,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import database
+from .analysis import analyze, risk_court
 from .engine import review
 from .evidence import ROOT, compare_tests, demo, digest, export, keypair, signed, verify
 from .inventory import advisories, parse_manifest
@@ -65,6 +68,13 @@ class Finding(BaseModel):
     source: str | None = None
     severity: str | None = None
     vector: str | None = None
+    symbol: str | None = None
+    rationale: str | None = None
+    reasonCode: str | None = None
+    analysisStatus: str | None = None
+    reachability: str | None = None
+    dataFlow: str | None = None
+    analyzedAt: str | None = None
 
 
 class Snapshot(BaseModel):
@@ -136,12 +146,37 @@ def compile_review(payload):
     for name in ["base", "head"]:
         payload[name] = Snapshot.model_validate(payload[name]).model_dump()
     report = review(payload["base"], payload["head"])
+    if payload.get("source") == "OSV":
+        if payload["scanStatus"] != "complete" and report["gate"] == "pass":
+            report["gate"] = "review"
+        rows = report["rows"]
+        analysis = payload.get("analysis", {})
+        parsed = analysis.get("parsed", 0)
+        skipped = analysis.get("skipped", 0)
+        reasons = Counter(row.get("reasonCode") or "ANALYSIS_NOT_RUN"
+                          for row in rows if row["status"] == "unknown")
+        payload["diagnostics"] = dict(
+            discovered=parsed + skipped, parsed=parsed, skipped=skipped,
+            dependencies=len(payload["bom"]["components"]),
+            records=payload.get("advisoryRecords", 0), findings=len(rows),
+            mapped=sum(bool(r.get("symbol")) for r in rows),
+            checks=sum(r.get("reachability") in ("static_path", "inconclusive") for r in rows),
+            paths=sum(r.get("reachability") == "static_path" for r in rows),
+            flows=sum(r.get("dataFlow") not in (None, "not_checked") for r in rows),
+            classified=len(rows) - sum(reasons.values()), unknownReasons=dict(reasons),
+            failures=len(payload.get("lookupFailures", [])), osvStatus=payload["scanStatus"])
+        logging.info("scan_summary %s", json.dumps(payload["diagnostics"]))
     sid = digest(payload)
+    created = datetime.now(UTC).isoformat()
+    # Keep content-addressed snapshots stable. Repeated runs have separate revision timestamps.
+    if payload.get("source") == "OSV":
+        for row in payload["head"]["findings"] + report["rows"]:
+            row["analyzedAt"] = row.get("analyzedAt") or created
     return dict(
         **payload,
         report=report,
         id=sid,
-        created=datetime.now(UTC).isoformat(),
+        created=created,
         engine="2.0",
     )
 
@@ -208,10 +243,50 @@ def compare(body: dict):
     return persist(payload)
 
 
+active_scans = {}
+progress_lock = Lock()
+
+
+@app.get("/api/scan-progress/{token}")
+def scan_progress(token: str):
+    with progress_lock:
+        return active_scans.get(token, {})
+
+
 @app.post("/api/scan")
 def scan(body: dict):
+    token = body.get("progressToken")
+    if token is None:
+        return scan_upload(body)
+    if not isinstance(token, str) or len(token) != 32 or not token.isalnum():
+        raise ValueError("Invalid progress token")
+    with progress_lock:
+        if token in active_scans:
+            raise HTTPException(409, "Upload already in progress")
+        active_scans[token] = {"stage": "inventory"}
+
+    def publish(**fields):
+        with progress_lock:
+            active_scans[token] = {**active_scans[token], **fields}
+
+    try:
+        return scan_upload(body, publish)
+    finally:
+        with progress_lock:
+            active_scans.pop(token, None)
+
+
+def scan_upload(body, publish=None):
     info = parse_manifest(body["filename"], body["text"])
-    return save_inventory(info, body)
+    if publish:
+        publish(stage="source", dependencies=len(info["bom"]["components"]))
+    logging.info("inventory %s", json.dumps(dict(dependencies=len(info["bom"]["components"]))))
+    if body.get("python") is not None:
+        info["analysis"] = analyze(body["python"])
+        logging.info("source_analysis %s", json.dumps({
+            key: info["analysis"][key] for key in ("parsed", "skipped", "unsupported")
+        }))
+    return save_inventory(info, body, publish=publish)
 
 
 @app.post("/api/scans/{sid}/rescan")
@@ -224,6 +299,10 @@ def refresh_inventory(sid, scheduled=False):
     if previous["source"] not in ("Inventory", "OSV"):
         raise HTTPException(400, "Select a saved inventory")
     info = {k: previous[k] for k in ("bom", "cycles", "notes")}
+    if "analysis" in previous:
+        info["analysis"] = previous["analysis"]
+    if "projectDependencies" in previous:
+        info["projectDependencies"] = previous["projectDependencies"]
     info["notes"] = info["notes"][:previous.get("inventoryNoteCount", -1)]
     return save_inventory(info, dict(filename=previous["manifestName"], online=True,
                                      project=previous["head"]["project"],
@@ -231,7 +310,7 @@ def refresh_inventory(sid, scheduled=False):
                           previous.get("reviews", {}), sid if scheduled else None)
 
 
-def save_inventory(info, body, baseline=None, reviews=None, expected_id=None):
+def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, publish=None):
     info["inventoryNoteCount"] = len(info["notes"])
     online = body.get("online", True) is True
     pinned = [c for c in info["bom"]["components"] if c.get("version")]
@@ -244,25 +323,51 @@ def save_inventory(info, body, baseline=None, reviews=None, expected_id=None):
     status = "not_scanned"
     if online:
         try:
-            result = advisories({"components": pinned})
+            if publish:
+                publish(stage="osv", parsed=info.get("analysis", {}).get("parsed", 0),
+                        processed=0, total=len(pinned), records=0, failures=0)
+            result = advisories({"components": pinned}, **({"progress": publish} if publish else {}))
             findings = result["rows"]
             status = "complete" if len(pinned) == len(info["bom"]["components"]) else "partial"
-            if result["truncated"]:
-                status = "partial"
-                info["notes"].append("Only 50 advisory details checked. Additional IDs are unverified.")
-            info["notes"].append("OSV checks exact versions. Reachability requires separate evidence.")
+            failures = result.get("failures", [])
+            if failures:
+                info["lookupFailures"] = failures
+                status = "failed" if not findings and len(failures) == len(pinned) else "partial"
+                info["notes"].append(f"OSV lookup failed for {len(failures)} package versions. Retry the scan.")
+            info["advisoryRecords"] = result.get("recordCount", len(findings))
+            info["notes"].append(
+                f"OSV: {info['advisoryRecords']} active records, {len(findings)} distinct findings."
+            )
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
             status = "failed"
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+            info["lookupFailures"] = [
+                dict(name=c["name"], version=c["version"], code="ADVISORY_NOT_ENRICHED", reason=reason)
+                for c in pinned
+            ]
             info["notes"].append(f"OSV scan failed ({reason}). Retry the scan.")
     else:
         info["notes"].append("Offline inventory. No advisory lookup was performed.")
+    analysis = info.get("analysis")
+    if publish:
+        publish(stage="classification", findings=len(findings))
+    risk_court(findings, analysis, info["bom"]["components"])
+    if analysis:
+        info["notes"].append(
+            f"Static analysis: {analysis['parsed']} Python files parsed, {analysis['skipped']} skipped, "
+            f"{analysis['unsupported']} unsupported statements or calls. "
+            "Reachable means a static path from a public root-module function. "
+            "No runtime execution or external input is assumed."
+        )
+    elif online:
+        info["notes"].append("Package matching only. Upload a ZIP with Python source for static evidence.")
     if reviews:
         info["reviews"] = reviews
         for item in findings:
             verdict = reviews.get(finding_key(item))
             if verdict:
-                item["status"] = verdict["status"]
+                item.update(status=verdict["status"], reasonCode="REVIEWER_EVIDENCE", analysisStatus="reviewed")
+                item["rationale"] = verdict["evidence"]
                 item["path"].append(verdict["evidence"])
     info["scanStatus"] = status
     head = {"project": body["project"], "commit": body["commit"], "findings": findings}
@@ -302,7 +407,8 @@ def categorize(sid: str, body: ReviewRequest):
     for item in data["head"]["findings"]:
         key = finding_key(item)
         if key in selected:
-            item["status"] = body.status
+            item.update(status=body.status, reasonCode="REVIEWER_EVIDENCE", analysisStatus="reviewed")
+            item["rationale"] = evidence
             item["path"].append(evidence)
             data.setdefault("reviews", {})[key] = dict(status=body.status, evidence=evidence)
     for field in ("id", "created", "report", "engine"):
@@ -379,7 +485,7 @@ def section(sid: str, section: str):
         return [
             r["path"]
             for r in rows
-            if r["status"] in ("reachable", "exposed") and data["source"] != "OSV"
+            if r["status"] in ("reachable", "exposed") and (data["source"] != "OSV" or r.get("symbol"))
         ]
     if section == "passport":
         return signed(data, signing_key())
@@ -406,6 +512,7 @@ def simulate(body: dict):
                 f
                 for f in data["head"]["findings"]
                 if f["name"] == change["name"] and f["id"] == change["id"]
+                and f["version"] == change.get("version", f["version"])
             ),
             None,
         )
@@ -463,6 +570,7 @@ def summary(body: dict):
             r
             for r in data["report"]["rows"]
             if r["name"] == body["name"] and r["id"] == body["advisory"]
+            and r["version"] == body.get("version", r["version"])
         ),
         None,
     )
