@@ -1,0 +1,39 @@
+# Python environments and generated files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.uv-cache/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local configuration and runtime data
+.env*
+!.env.example
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.log
+*.key
+ChainTraceLocal/
+
+# Frontend dependencies and builds
+.npm*/
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Generated reports and workshop files
+*.xml
+!examples/*.xml
+sarif/
+openvex/
+overview.png
+mobile.png
+/ChainTrace-Workshop.zip
