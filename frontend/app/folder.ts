@@ -1,4 +1,4 @@
-import { manifestRank, type Manifest } from "./archive";
+import { attachSources, sourceCandidate, manifestRank, type Manifest } from "./archive";
 
 type Directory = FileSystemDirectoryHandle & {
   values(): AsyncIterableIterator<FileSystemHandle>;
@@ -9,14 +9,14 @@ export const picker = () =>
 const ignored =
   /^(node_modules|\.venv|venv|\.git|site-packages|__pycache__|\.next|__MACOSX|\.npm-cache|\.npm-online|\.uv-cache|\.tox|\.mypy_cache|\.pytest_cache|\.gradle|\.idea|\.cache)$/i;
 const accepted = (name: string) =>
-  manifestRank(name) >= 0 || /^(base|head)\.json$/i.test(name);
+  sourceCandidate(name) || manifestRank(name) >= 0 || /^(base|head)\.json$/i.test(name);
 const pause = () => new Promise<void>((done) => setTimeout(done, 0));
 type Progress = (n: number) => void;
 function check(signal: AbortSignal, files: Manifest[]) {
   signal.throwIfAborted();
-  if (files.length > 500)
+  if (files.length > 30000)
     throw Error(
-      "More than 500 matching files. Select a smaller project folder or choose a manifest directly.",
+      "More than 30000 matching files. Select a smaller project folder or choose a manifest directly.",
     );
 }
 export async function scanDirectory(
@@ -42,6 +42,11 @@ export async function scanDirectory(
             path: path + "/" + entry.name,
           });
       } else if (accepted(entry.name)) {
+        if (sourceCandidate(entry.name) && !entry.name.endsWith(".py")) {
+          files.push({name: entry.name, webkitRelativePath: path + "/" + entry.name,
+            size: 0, lastModified: 0, text: async () => ""});
+          continue;
+        }
         const f = await (entry as FileSystemFileHandle).getFile();
         files.push({
           name: f.name,
@@ -54,7 +59,7 @@ export async function scanDirectory(
     }
   }
   check(signal, files);
-  return { name: root.name, count, files };
+  return { name: root.name, count, files: attachSources(files) };
 }
 export async function scanList(
   list: FileList,
@@ -80,7 +85,7 @@ export async function scanList(
       files.push(f);
   }
   check(signal, files);
-  return { name, count: list.length, files };
+  return { name, count: list.length, files: attachSources(files) };
 }
 
 export async function scanDrop(
@@ -125,5 +130,5 @@ export async function scanDrop(
     }
   }
   check(signal, files);
-  return { name, count, files };
+  return { name, count, files: attachSources(files) };
 }

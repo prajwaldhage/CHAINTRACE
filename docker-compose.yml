@@ -14,6 +14,10 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     environment:
+      CHAINTRACE_RETENTION_HOURS: ${CHAINTRACE_RETENTION_HOURS:-24}
+      CHAINTRACE_OSV_BATCH_SIZE: ${CHAINTRACE_OSV_BATCH_SIZE:-4}
+      CHAINTRACE_EPSS_HOURS: ${CHAINTRACE_EPSS_HOURS:-6}
+      CHAINTRACE_KEV_HOURS: ${CHAINTRACE_KEV_HOURS:-6}
       CHAINTRACE_MODEL: ${CHAINTRACE_MODEL:-llama3.2:3b}
     volumes:
       - ./backend:/app/backend

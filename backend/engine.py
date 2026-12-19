@@ -1,5 +1,7 @@
 import json
 
+from .intelligence import priority
+
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
@@ -112,6 +114,7 @@ def review(base, head):
                         "path",
                         "symbol",
                         "rationale",
+                        "dimensions",
                         "reasonCode",
                         "analysisStatus",
                         "reachability",
@@ -124,6 +127,7 @@ def review(base, head):
                         "ranges",
                         "vector",
                         "cvss",
+                        "intelligence",
                         "epss",
                         "kev",
                     )
@@ -131,9 +135,12 @@ def review(base, head):
                 previous=prior,
                 awake=awake,
                 score=score,
+                priority=priority(f) if f.get("source") == "OSV" else None,
             )
         )
-    results.sort(key=lambda f: (f["awake"], f["score"] or 0), reverse=True)
+    ranks = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1, "UNASSESSED": 0}
+    results.sort(key=lambda f: (f["awake"], ranks[f["priority"]["level"]] if f["priority"] else 0,
+                                f["score"] or 0), reverse=True)
     missing = sorted(old.keys() - new.keys())
     gate = (
         "block"
@@ -144,6 +151,7 @@ def review(base, head):
             or not results
             or any(
                 f["status"] in ("unknown", "reachable") or f["score"] is None
+                or f.get("analysisStatus") == "reviewed"
                 for f in results
             )
             else "pass"

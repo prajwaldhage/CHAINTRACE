@@ -2,7 +2,8 @@ export type Manifest = Pick<
   File,
   "name" | "webkitRelativePath" | "lastModified" | "size" | "text"
 > & {
-  pythonSources?: () => Promise<{files: Record<string,string>; skipped: number}>;
+  archiveHash?: string;
+  pythonSources?: () => Promise<{files: Record<string,string>; skipped: number; excluded: Record<string,number>}>;
 };
 export function manifestRank(name: string) {
   const n = name.toLowerCase();
@@ -44,8 +45,7 @@ export async function readZip(file: File): Promise<Manifest[]> {
       )
         continue;
       const name = path.split("/").pop()!;
-      const source = /\.py$/i.test(name) &&
-        !/(^|\/)(node_modules|\.venv|venv|\.git|site-packages|__pycache__|__MACOSX|dist|build|tests?|examples?|vendor|\.tox)\//i.test(path);
+      const source = sourceCandidate(name);
       if (!source && manifestRank(name) < 0 && !/^(base|head)\.json$/i.test(name))
         continue;
       (source ? python : result).push({
@@ -87,25 +87,42 @@ export async function readZip(file: File): Promise<Manifest[]> {
   } finally {
     await reader.close();
   }
+  const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const archiveHash = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+  for (const item of result) item.archiveHash = archiveHash;
+  return attachSources([...result, ...python]);
+}
+
+export const sourceCandidate = (name: string) => /\.(py|ts|tsx|js|jsx|java|go|rs|rb|php|cs|cpp)$/i.test(name);
+
+export function attachSources(entries: Manifest[]) {
+  const python = entries.filter(f => sourceCandidate(f.name));
+  const result = entries.filter(f => !sourceCandidate(f.name));
   for (const manifest of result) {
-    if (!python.length || manifestRank(manifest.name) < 0) continue;
+    if (manifestRank(manifest.name) < 0) continue;
     const prefix = manifest.webkitRelativePath.slice(0, -manifest.name.length);
     manifest.pythonSources = async () => {
       const files: Record<string,string> = Object.create(null);
+      const excluded: Record<string,number> = {};
+      const omit = (key: string) => { excluded[key] = (excluded[key] || 0) + 1; };
       let bytes = 0, skipped = 0, count = 0;
       for (const entry of python) {
         if (!entry.webkitRelativePath.startsWith(prefix)) continue;
         const path = entry.webkitRelativePath.slice(prefix.length);
+        if (/(^|\/)(tests?|examples?)\/|(^|\/)test_.*\.py$|_test\.py$/i.test(path)) { omit("test"); continue; }
+        if (/(^|\/)(vendor|node_modules|\.venv|venv|site-packages)\//i.test(path)) { omit("vendor"); continue; }
+        if (/(^|\/)(dist|build|\.git|__pycache__|__MACOSX|\.tox|generated)\//i.test(path)) { omit("generated"); continue; }
+        if (!path.endsWith(".py")) { omit("unsupported"); continue; }
         if (++count > 250 || entry.size > 256000 || bytes + entry.size > 2000000 ||
             path.length > 512 || path in files) {
-          skipped++;
+          omit("limit"); skipped++;
           continue;
         }
         bytes += entry.size;
         try { files[path] = await entry.text(); }
-        catch { skipped++; }
+        catch { omit("unreadable"); skipped++; }
       }
-      return {files, skipped};
+      return {files, skipped, excluded};
     };
   }
   return result;

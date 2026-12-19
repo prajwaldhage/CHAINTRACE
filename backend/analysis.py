@@ -95,6 +95,13 @@ class ReachEngine:
         self.skipped = 0
         self.parsed = 0
         self.unsupported = 0
+        self.limitations = []
+
+    def record_limit(self, path, line, scope, construct):
+        self.unsupported += 1
+        # Count every occurrence, but bound stored diagnostics and never copy source text.
+        if len(self.limitations) < 100:
+            self.limitations.append(dict(file=path, line=line, scope=scope[:256], construct=construct))
 
     def add(self, path, source):
         parts = list(PurePosixPath(path).with_suffix("").parts)
@@ -129,18 +136,18 @@ class ReachEngine:
                     if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                         bindings.pop(node.id, None)
             elif not isinstance(stmt, ast.Expr):
-                self.unsupported += 1
+                self.record_limit(path, stmt.lineno, module, type(stmt).__name__)
         for fn in defs:
             key = module + "." + fn.name
             params = [a.arg for a in fn.args.posonlyargs + fn.args.args]
             local = {k: v for k, v in bindings.items() if k not in params}
             if bindings.get(fn.name) != key or fn.args.vararg or fn.args.kwarg or fn.args.kwonlyargs:
-                self.unsupported += 1
+                self.record_limit(path, fn.lineno, key, "UnsupportedSignatureOrBinding")
                 continue
             calls = []
             for stmt in fn.body:
                 if not isinstance(stmt, (ast.Return, ast.Expr)):
-                    self.unsupported += 1
+                    self.record_limit(path, stmt.lineno, key, type(stmt).__name__)
                     break
                 if isinstance(stmt.value, ast.Call):
                     calls.append(stmt.value)
@@ -164,7 +171,7 @@ class ReachEngine:
             path, line, _, bindings, calls, _ = self.functions[key]
             trail = trail + [f"{key} ({path}:{line})"]
             if len(trail) > 32:
-                self.unsupported += 1
+                self.record_limit(path, line, key, "TraversalLimit")
                 continue
             for call in calls:
                 callee = qualified(call.func, bindings)
@@ -174,7 +181,7 @@ class ReachEngine:
                     continue
                 match = operation(call, bindings)
                 if not match or match[0].split(".")[0] in self.modules:
-                    self.unsupported += 1
+                    self.record_limit(path, call.lineno, key, "UnsupportedCall")
                     continue
                 symbol, arg = match
                 paths.append(dict(symbol=symbol, flow=FlowTrace.origin(arg, values),
@@ -200,7 +207,7 @@ def analyze(python):
     paths = engine.trace()
     return dict(version=1, digest=digest(files), parsed=engine.parsed,
                 skipped=engine.skipped + int(python.get("skipped", 0)),
-                unsupported=engine.unsupported, paths=paths)
+                unsupported=engine.unsupported, limitations=engine.limitations, paths=paths)
 
 
 def risk_court(rows, analysis, components):

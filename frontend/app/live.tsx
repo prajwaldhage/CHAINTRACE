@@ -55,13 +55,15 @@ export function LiveStatus({ scanId, scanning, onUpdate }: {
 export function FindingReview({ scan, busy, save }: {
   scan: Scan;
   busy: boolean;
-  save: (body: { ids: number[]; status: string; evidence: string }) => void;
+  save: (body: { ids: number[]; status: string; evidence: string; scope:string; assumptions:string }) => void;
 }) {
   const rows = scan.report.rows;
   const unknown = rows.flatMap((r,i) => r.status === "unknown" ? [i] : []);
   const [ids, select] = useState<number[]>([]);
   const [status, setStatus] = useState("");
   const [evidence, note] = useState("");
+  const [scope, setScope] = useState("");
+  const [assumptions, setAssumptions] = useState("");
   if (!rows.length || scan.source === "Fictional demo") return null;
   return <article className="findingReview">
     <h2>Finding records</h2>
@@ -95,9 +97,13 @@ export function FindingReview({ scan, busy, save }: {
         <textarea value={evidence} maxLength={2000} onChange={e => note(e.target.value)}
           placeholder="Record a verified code path, mitigation or deployed fix."/>
       </label>
+      {status === "dormant" && <p>Document the affected operation, boundaries, entry points reviewed and independent evidence ruling out paths. A missing path alone is insufficient.</p>}
+      {status === "exposed" && <p>Reference independently verified exposure evidence, applicable conditions and mitigation review. A public function argument alone is insufficient.</p>}
+      <label>Review scope<input value={scope} maxLength={600} onChange={e => setScope(e.target.value)}/></label>
+      <label>Assumptions and limitations<input value={assumptions} maxLength={600} onChange={e => setAssumptions(e.target.value)}/></label>
       <p>This records a reviewer decision. It does not upgrade dependencies.</p>
       <Button disabled={busy || !ids.length || !status || !evidence.trim()}
-        onClick={() => save({ids, status, evidence})}>Categorize selected ({ids.length})</Button>
+        onClick={() => save({ids, status, evidence, scope, assumptions})}>Categorize selected ({ids.length})</Button>
     </>}
   </article>;
 }

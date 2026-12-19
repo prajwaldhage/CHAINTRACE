@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import database
+from . import database, foundation, run_reports, intelligence
 from .analysis import analyze, risk_court
 from .engine import review
 from .evidence import ROOT, compare_tests, demo, digest, export, keypair, signed, verify
@@ -29,8 +29,8 @@ from .inventory import advisories, parse_manifest
 
 @asynccontextmanager
 async def lifespan(app):
-    with db():
-        pass
+    with db() as conn:
+        foundation.cleanup(conn)
     stop = asyncio.Event()
     worker = asyncio.create_task(hourly_loop(stop))
     try:
@@ -61,6 +61,7 @@ class Finding(BaseModel):
     path: list[str]
     upgrade: str | None = None
     cvss: float | None = Field(None, ge=0, le=10)
+    intelligence: dict | None = None
     epss: float | None = Field(None, ge=0, le=1)
     kev: bool | None = None
     aliases: list[str] = []
@@ -70,6 +71,7 @@ class Finding(BaseModel):
     vector: str | None = None
     symbol: str | None = None
     rationale: str | None = None
+    dimensions: dict | None = None
     reasonCode: str | None = None
     analysisStatus: str | None = None
     reachability: str | None = None
@@ -123,6 +125,9 @@ def db():
     return database.connect(DATA, legacy)
 
 
+app.include_router(run_reports.router(db))
+
+
 def signing_key():
     directory = LEGACY if DATA == database.ROOT else DATA
     directory.mkdir(exist_ok=True, parents=True)
@@ -147,7 +152,7 @@ def compile_review(payload):
         payload[name] = Snapshot.model_validate(payload[name]).model_dump()
     report = review(payload["base"], payload["head"])
     if payload.get("source") == "OSV":
-        if payload["scanStatus"] != "complete" and report["gate"] == "pass":
+        if (payload["scanStatus"] != "complete" or payload.get("analysisError")) and report["gate"] == "pass":
             report["gate"] = "review"
         rows = report["rows"]
         analysis = payload.get("analysis", {})
@@ -163,6 +168,16 @@ def compile_review(payload):
             checks=sum(r.get("reachability") in ("static_path", "inconclusive") for r in rows),
             paths=sum(r.get("reachability") == "static_path" for r in rows),
             flows=sum(r.get("dataFlow") not in (None, "not_checked") for r in rows),
+            unsupported=analysis.get("unsupported"),
+            limitations=analysis.get("limitations", []),
+            inputOrigins=dict(Counter(r["dataFlow"] for r in rows if r.get("dataFlow") not in (None, "not_checked"))),
+            flowStatuses=dict(Counter((r.get("dimensions") or {}).get("flowStatus", "UNRECORDED")
+                                      for r in rows)),
+            negativeStatuses=dict(Counter((r.get("dimensions") or {}).get("negativeStatus", "UNRECORDED")
+                                          for r in rows)),
+            automaticVerdicts=dict(Counter((r.get("dimensions") or {}).get("automaticVerdict", "unrecorded")
+                                           for r in rows)),
+            reviewerDecisions=sum(r.get("analysisStatus") == "reviewed" for r in rows),
             classified=len(rows) - sum(reasons.values()), unknownReasons=dict(reasons),
             failures=len(payload.get("lookupFailures", [])), osvStatus=payload["scanStatus"])
         logging.info("scan_summary %s", json.dumps(payload["diagnostics"]))
@@ -181,7 +196,7 @@ def compile_review(payload):
     )
 
 
-def persist(payload, expected_id=None):
+def persist(payload, expected_id=None, rid=None):
     data = compile_review(payload)
     with db() as conn:
         if expected_id and data["source"] == "OSV":
@@ -190,11 +205,13 @@ def persist(payload, expected_id=None):
                 SELECT r.scan_id FROM revisions r JOIN scans s ON r.scan_id=s.id
                 WHERE r.source='OSV' AND r.project=? AND r.revision=?
                 AND json_extract(s.body,'$.manifestName')=?
+                AND json_extract(s.body,'$.snapshot.repositoryId') IS ?
                 ORDER BY r.revision_id DESC LIMIT 1
-            """, (data["head"]["project"], data["head"]["commit"], data["manifestName"])).fetchone()
+            """, (data["head"]["project"], data["head"]["commit"], data["manifestName"],
+                    data.get("snapshot", {}).get("repositoryId"))).fetchone()
             if current and current[0] != expected_id:
                 raise HTTPException(409, "A newer scan exists. Open the latest revision to review it.")
-        database.store(conn, data)
+        database.store(conn, data, rid)
     return load(data["id"])
 
 
@@ -277,16 +294,98 @@ def scan(body: dict):
 
 
 def scan_upload(body, publish=None):
+    meta = foundation.identity(body)
     info = parse_manifest(body["filename"], body["text"])
     if publish:
         publish(stage="source", dependencies=len(info["bom"]["components"]))
     logging.info("inventory %s", json.dumps(dict(dependencies=len(info["bom"]["components"]))))
-    if body.get("python") is not None:
-        info["analysis"] = analyze(body["python"])
-        logging.info("source_analysis %s", json.dumps({
-            key: info["analysis"][key] for key in ("parsed", "skipped", "unsupported")
-        }))
-    return save_inventory(info, body, publish=publish)
+    info["snapshot"] = meta
+    return execute_upload(info, body, (body.get("python") or {}).get("files", {}), publish)
+
+
+def execute_upload(info, body, files, publish=None, reanalysis=False):
+    meta = info["snapshot"]
+    token = body.get("idempotencyKey") or body.get("progressToken")
+    with db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if token:
+            if not isinstance(token, str) or len(token) > 128:
+                raise ValueError("Invalid request key")
+            request_hash = digest([meta["snapshotId"], body.get("baseline"), body["commit"],
+                                   body["project"], body.get("online", True), bool(reanalysis),
+                                   reanalysis["id"] if reanalysis else None, foundation.CONFIG])
+            cached = conn.execute("""SELECT scan, json_extract(details,'$.requestHash')
+                FROM analysis_runs WHERE json_extract(details,'$.requestKey')=?
+                AND (scan IS NOT NULL OR status IN ('RUNNING','PENDING')) LIMIT 1""",
+                (digest(token),)).fetchone()
+            if cached:
+                if cached[1] != request_hash or not cached[0]:
+                    raise HTTPException(409, "Request key in use or input mismatch")
+                return load(cached[0])
+        rid = foundation.begin(conn, meta, None if reanalysis else files,
+                               "reanalysis" if reanalysis else "upload")
+        if token:
+            conn.execute("""UPDATE analysis_runs SET details=json_set(details,
+                '$.requestKey',?,'$.requestHash',?) WHERE id=?""", (digest(token), request_hash, rid))
+    try:
+        with db() as conn:
+            conn.execute("UPDATE analysis_runs SET status='RUNNING' WHERE id=?", (rid,))
+        return save_inventory(info, body, publish=publish, rid=rid, files=files,
+                              baseline=reanalysis["base"] if reanalysis else None,
+                              reviews=reanalysis.get("reviews") if reanalysis else None)
+    except BaseException as exc:
+        status = "CANCELLED" if isinstance(exc, (asyncio.CancelledError, KeyboardInterrupt)) else "FAILED"
+        with db() as conn:
+            conn.execute("""UPDATE analysis_runs SET status=?,finished=?,
+                      details=json_set(details,'$.error',?) WHERE id=? AND revision IS NULL""",
+                         (status, foundation.now(), type(exc).__name__, rid))
+        raise
+
+
+@app.get("/api/scans/{sid}/provenance")
+def provenance(sid: str, revision: int | None = None, summary: bool = False):
+    with db() as conn:
+        conn.row_factory = sqlite3.Row
+        run = conn.execute("""SELECT a.*, s.repository, s.expires FROM analysis_runs a
+            JOIN snapshots s ON s.id=a.snapshot WHERE scan=? AND (? IS NULL OR revision=?)
+            ORDER BY revision DESC LIMIT 1""", (sid, revision, revision)).fetchone()
+        if not run:
+            return dict(available=False, reason="SOURCE_SNAPSHOT_UNAVAILABLE")
+        available = bool(run["expires"] and run["expires"] > foundation.now())
+        if summary:
+            count = conn.execute("SELECT count(*) FROM evidence WHERE run=?", (run["id"],)).fetchone()[0]
+            return dict(available=available, evidenceCount=count,
+                        run={k:run[k] for k in ("id","revision","scan","status")})
+        evidence = [dict(r, details=json.loads(r["details"])) for r in conn.execute(
+            "SELECT * FROM evidence WHERE run=?", (run["id"],))]
+        findings = [dict(r, dimensions=json.loads(r["dimensions"])) for r in conn.execute(
+            "SELECT * FROM run_findings WHERE run=?", (run["id"],))]
+        return dict(run=dict(run, details=json.loads(run["details"])), available=available, findings=findings,
+                    reason=None if available else "SOURCE_SNAPSHOT_UNAVAILABLE", evidence=evidence)
+
+
+@app.post("/api/scans/{sid}/reanalyze")
+def reanalyze(sid: str, body: dict):
+    previous = load(sid)
+    meta = previous.get("snapshot")
+    if not meta:
+        raise HTTPException(410, "SOURCE_SNAPSHOT_UNAVAILABLE")
+    if body.get("snapshotId") != meta["snapshotId"]:
+        raise HTTPException(409, "SOURCE_SNAPSHOT_MISMATCH")
+    with db() as conn:
+        row = conn.execute("SELECT bundle FROM snapshots WHERE id=? AND expires>?",
+                           (meta["snapshotId"], foundation.now())).fetchone()
+    if not row:
+        raise HTTPException(410, "SOURCE_SNAPSHOT_UNAVAILABLE")
+    files = json.loads(row[0])
+    if foundation.digest(files) != meta["sourceDigest"]:
+        raise HTTPException(409, "SOURCE_SNAPSHOT_MISMATCH")
+    info = {k: previous[k] for k in ("bom","cycles","snapshot","projectDependencies") if k in previous}
+    info["notes"] = previous["notes"][:previous["inventoryNoteCount"]]
+    return execute_upload(info, dict(filename=previous["manifestName"], project=previous["head"]["project"],
+                          commit=previous["head"]["commit"], online=previous["source"] == "OSV",
+                          idempotencyKey=body.get("idempotencyKey")),
+                          files, reanalysis=previous)
 
 
 @app.post("/api/scans/{sid}/rescan")
@@ -294,23 +393,34 @@ def rescan(sid: str):
     return refresh_inventory(sid)
 
 
-def refresh_inventory(sid, scheduled=False):
+@app.post("/api/scans/{sid}/intelligence")
+def refresh_intelligence(sid: str):
+    data = load(sid)
+    if data["source"] != "OSV":
+        raise HTTPException(400, "Select an OSV scan")
+    return refresh_inventory(sid, force=True)
+
+
+def refresh_inventory(sid, scheduled=False, force=False):
     previous = load(sid)
     if previous["source"] not in ("Inventory", "OSV"):
         raise HTTPException(400, "Select a saved inventory")
     info = {k: previous[k] for k in ("bom", "cycles", "notes")}
+    for key in ("snapshot", "analysisError"):
+        if key in previous:
+            info[key] = previous[key]
     if "analysis" in previous:
         info["analysis"] = previous["analysis"]
     if "projectDependencies" in previous:
         info["projectDependencies"] = previous["projectDependencies"]
     info["notes"] = info["notes"][:previous.get("inventoryNoteCount", -1)]
-    return save_inventory(info, dict(filename=previous["manifestName"], online=True,
+    return save_inventory(info, dict(filename=previous["manifestName"], online=True, refreshFeeds=force,
                                      project=previous["head"]["project"],
                                      commit=previous["head"]["commit"]), previous["base"],
                           previous.get("reviews", {}), sid if scheduled else None)
 
 
-def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, publish=None):
+def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, publish=None, rid=None, files=None):
     info["inventoryNoteCount"] = len(info["notes"])
     online = body.get("online", True) is True
     pinned = [c for c in info["bom"]["components"] if c.get("version")]
@@ -324,7 +434,7 @@ def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, pu
     if online:
         try:
             if publish:
-                publish(stage="osv", parsed=info.get("analysis", {}).get("parsed", 0),
+                publish(stage="osv", selected=len(files or {}),
                         processed=0, total=len(pinned), records=0, failures=0)
             result = advisories({"components": pinned}, **({"progress": publish} if publish else {}))
             findings = result["rows"]
@@ -348,10 +458,52 @@ def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, pu
             info["notes"].append(f"OSV scan failed ({reason}). Retry the scan.")
     else:
         info["notes"].append("Offline inventory. No advisory lookup was performed.")
+    if findings:
+        if publish:
+            publish(stage="intelligence")
+        intelligence.enrich(findings, db, force=body.get("refreshFeeds") is True)
+        failed = sum(r["epss"]["status"] == "API_ERROR" or r["kev"]["status"] == "UNKNOWN"
+                     for f in findings for r in f["intelligence"]["cves"])
+        if failed:
+            info["intelligenceFailures"] = failed
+            info["notes"].append(f"External intelligence incomplete for {failed} CVE checks. Retry Refresh Intelligence.")
+    if files is not None:
+        meta = info["snapshot"]
+        if publish:
+            publish(stage="analysis", selected=len(files))
+        if files or meta["skipped"]:
+            try:
+                info["analysis"] = analyze(dict(files=files, skipped=meta["skipped"]))
+            except (RecursionError, OverflowError, RuntimeError, TimeoutError) as exc:
+                info["analysisError"] = "ANALYSIS_TIMEOUT" if isinstance(exc, TimeoutError) else "ANALYSIS_ERROR"
+                info["notes"].append("Python analysis failed. " + type(exc).__name__)
     analysis = info.get("analysis")
     if publish:
         publish(stage="classification", findings=len(findings))
     risk_court(findings, analysis, info["bom"]["components"])
+    for row in findings:
+        incomplete = row.get("reasonCode") == "ADVISORY_NOT_ENRICHED"
+        exclusions = info.get("snapshot", {}).get("excluded", {})
+        if info.get("analysisError") and not incomplete:
+            row.update(reasonCode=info["analysisError"], rationale="Python analysis failed. See run diagnostics.")
+        elif not analysis and exclusions.get("unsupported") and not incomplete:
+            row.update(reasonCode="UNSUPPORTED_LANGUAGE", rationale="No eligible Python source in this selection.")
+        elif exclusions.get("limit") and row["reasonCode"] == "CALL_GRAPH_INCOMPLETE":
+            row.update(reasonCode="ANALYSIS_LIMIT_REACHED", rationale="Source selection exceeded the analysis budget.")
+        flow_status = "NOT_RUN"
+        if row.get("reachability") == "static_path":
+            flow_status = ("INPUT_ORIGIN_UNKNOWN" if row.get("dataFlow") != "literal input"
+                           else "TRIGGER_CONDITION_UNKNOWN")
+        row["dimensions"] = dict(
+            flowStatus=flow_status, negativeStatus="NOT_RUN",
+            scope="Bounded Python subset using public root-module functions as candidate roots",
+            entryPointStatus="UNCONFIRMED" if row.get("reachability") == "static_path" else "NOT_CHECKED",
+            automaticExplanation=row.get("rationale"),
+            packageMatch=True, enrichment="partial" if incomplete else "retrieved",
+            enrichmentError=row.get("enrichmentError"),
+            advisoryVerification="not_independently_verified", mapping="curated" if row.get("symbol") else "unavailable",
+            exposure="not_established", remediation="not_verified", automaticVerdict=row["status"],
+            automaticReason=row["reasonCode"])
     if analysis:
         info["notes"].append(
             f"Static analysis: {analysis['parsed']} Python files parsed, {analysis['skipped']} skipped, "
@@ -366,19 +518,20 @@ def save_inventory(info, body, baseline=None, reviews=None, expected_id=None, pu
         for item in findings:
             verdict = reviews.get(finding_key(item))
             if verdict:
-                item.update(status=verdict["status"], reasonCode="REVIEWER_EVIDENCE", analysisStatus="reviewed")
-                item["rationale"] = verdict["evidence"]
-                item["path"].append(verdict["evidence"])
+                apply_review(item, verdict)
     info["scanStatus"] = status
     head = {"project": body["project"], "commit": body["commit"], "findings": findings}
     base = {"project": head["project"], "commit": "No baseline", "findings": []}
     if body.get("baseline"):
-        base = load(body["baseline"])["head"]
+        original = load(body["baseline"])
+        if original.get("snapshot") and original["snapshot"]["repositoryId"] != info.get("snapshot", {}).get("repositoryId"):
+            raise HTTPException(409, "Baseline repository mismatch")
+        base = original["head"]
     if baseline is not None:
         base = baseline
     return persist(
         dict(base=base, head=head, source="OSV" if online else "Inventory", manifestName=Path(body["filename"]).name, **info),
-        expected_id=expected_id,
+        expected_id=expected_id, rid=rid,
     )
 
 
@@ -386,10 +539,31 @@ def finding_key(row):
     return digest([row["name"], row["version"], row["id"]])
 
 
+def apply_review(item, decision):
+    # Reviewer statements are not call graph edges. Keep original machine evidence intact.
+    dims = item.get("dimensions") or {}
+    dims.setdefault("automaticVerdict", item["status"])
+    dims.setdefault("automaticReason", item.get("reasonCode"))
+    dims.setdefault("automaticExplanation", item.get("rationale"))
+    item["dimensions"] = dims
+    if decision["status"] in ("dormant", "fixed") and (
+        item.get("reachability") == "static_path" or item.get("reasonCode") in
+        ("ADVISORY_NOT_ENRICHED", "ANALYSIS_ERROR", "ANALYSIS_TIMEOUT")
+    ):
+        dims["conflictingReview"] = decision["status"]
+        return
+    dims.pop("conflictingReview", None)
+    dims["review"] = decision
+    item.update(status=decision["status"], rationale=decision["evidence"],
+                reasonCode="REVIEWER_EVIDENCE", analysisStatus="reviewed")
+
+
 class ReviewRequest(BaseModel):
     ids: list[int] = Field(min_length=1)
     status: Literal["reachable", "exposed", "dormant", "fixed"]
     evidence: str = Field(min_length=1, max_length=2000)
+    scope: str = Field(default="", max_length=600)
+    assumptions: str = Field(default="", max_length=600)
 
 
 @app.post("/api/scans/{sid}/categorize")
@@ -407,10 +581,13 @@ def categorize(sid: str, body: ReviewRequest):
     for item in data["head"]["findings"]:
         key = finding_key(item)
         if key in selected:
-            item.update(status=body.status, reasonCode="REVIEWER_EVIDENCE", analysisStatus="reviewed")
-            item["rationale"] = evidence
-            item["path"].append(evidence)
-            data.setdefault("reviews", {})[key] = dict(status=body.status, evidence=evidence)
+            decision = dict(status=body.status, evidence=evidence, scope=body.scope.strip(),
+                            assumptions=body.assumptions.strip(), sourceScan=sid,
+                            snapshotId=data.get("snapshot", {}).get("snapshotId"))
+            apply_review(item, decision)
+            if item.get("analysisStatus") != "reviewed":
+                raise HTTPException(409, "Resolve the conflicting or incomplete analysis before clearing this finding.")
+            data.setdefault("reviews", {})[key] = decision
     for field in ("id", "created", "report", "engine"):
         data.pop(field)
     data["reviewOf"] = sid
@@ -422,15 +599,16 @@ def schedules():
     with db() as conn:
         rows = conn.execute("""
             SELECT s.id, r.created, r.project, r.revision, r.scan_status,
-                   json_extract(s.body,'$.manifestName'), json_extract(s.body,'$.reviewOf')
+                   json_extract(s.body,'$.manifestName'), json_extract(s.body,'$.reviewOf'),
+                   json_extract(s.body,'$.snapshot.repositoryId')
             FROM revisions r JOIN scans s ON s.id=r.scan_id
             WHERE r.revision_id IN (
                 SELECT max(revision_id) FROM revisions WHERE source='OSV' GROUP BY scan_id
             ) ORDER BY r.revision_id DESC
         """).fetchall()
     latest = {}
-    for sid, created, project, commit, status, filename, review_of in rows:
-        key = (project, commit, filename)
+    for sid, created, project, commit, status, filename, review_of, repository in rows:
+        key = (project, commit, filename, repository)
         item = latest.setdefault(key, dict(id=sid, status=status, track=digest(key)))
         if not review_of and "due" not in item:
             item["due"] = datetime.fromisoformat(created) + timedelta(hours=1)
@@ -464,6 +642,8 @@ def run_due(now):
 async def hourly_loop(stop):
     while not stop.is_set():
         try:
+            with db() as conn:
+                foundation.cleanup(conn)
             await asyncio.to_thread(run_due, datetime.now(UTC))
         except Exception:
             logging.exception("Could not read hourly OSV schedule")
@@ -485,7 +665,7 @@ def section(sid: str, section: str):
         return [
             r["path"]
             for r in rows
-            if r["status"] in ("reachable", "exposed") and (data["source"] != "OSV" or r.get("symbol"))
+            if r["status"] in ("reachable", "exposed") and (data["source"] != "OSV" or r.get("reachability") == "static_path")
         ]
     if section == "passport":
         return signed(data, signing_key())

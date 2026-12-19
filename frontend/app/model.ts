@@ -1,4 +1,13 @@
+export function percentage(value: number) {
+  return (value * 100).toLocaleString("en-US", {maximumFractionDigits: 7}) + "%";
+}
 export type Row = {
+  priority?: {level:string; factors:string[]};
+  intelligence?: {
+    canonical:string; epssStatus:string; kevStatus:string; epssCve?:string;
+    cves: {cve:string; epss:{status:string; probability?:number; percentile?:number; date?:string};
+      kev:{status:string; version?:string; entry?:{requiredAction?:string; dueDate?:string}}}[];
+  };
   name: string;
   id: string;
   version: string;
@@ -6,6 +15,12 @@ export type Row = {
   rationale?: string;
   reasonCode?: string;
   analysisStatus?: string;
+  dimensions?: {
+    scope?: string; automaticReason?: string; automaticExplanation?: string;
+    automaticVerdict?: string; flowStatus?: string; negativeStatus?: string;
+    conflictingReview?: string; entryPointStatus?: string;
+    review?: {scope?: string; assumptions?: string};
+  };
   reachability?: string;
   dataFlow?: string;
   analyzedAt?: string;
@@ -40,10 +55,14 @@ export type Scan = {
   base: { findings: Row[] };
   notes?: string[];
   lookupFailures?: {name: string; version: string; code: string; reason: string}[];
+  snapshot?: { snapshotId: string; manifestPath: string; bytes: number; excluded: Record<string,number> };
   analysis?: { parsed: number };
   diagnostics?: {
     discovered: number; parsed: number; skipped: number; dependencies: number;
     records: number; findings: number; mapped: number; checks: number;
+    limitations?: {file:string; line:number; scope:string; construct:string}[];
+    unsupported?: number; reviewerDecisions?: number;
+    negativeStatuses?: Record<string, number>; flowStatuses?: Record<string, number>;
     paths: number; flows: number; classified: number; unknownReasons: Record<string, number>;
   };
   snippets?: string[];
@@ -103,6 +122,8 @@ export function explain(r: Row, question: string) {
           r.upgrade +
           ". Verify compatibility and re-import the updated evidence before clearing this finding."
       : "No candidate version was supplied.";
+  if (/score|priority/i.test(question) && r.priority)
+    return r.priority.level + " review priority. " + r.priority.factors.join(", ");
   if (/score|priority/i.test(question))
     return r.score == null
       ? "Insufficient evidence for a score."

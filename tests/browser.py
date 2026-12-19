@@ -111,18 +111,41 @@ def check(page, url):
     import zipfile
 
     with tempfile.TemporaryDirectory() as tmp:
+        unsafe = Path(tmp) / "unsafe.zip"
+        with zipfile.ZipFile(unsafe, "w") as z:
+            z.writestr("shop/../outside.py", "pass")
+            z.writestr("shop/requirements.txt", "sample==1")
+        page.get_by_label("Project ZIP").set_input_files(unsafe)
+        visible("Cannot read this ZIP")
         archive = Path(tmp) / "shop.zip"
         with zipfile.ZipFile(archive, "w") as z:
             z.writestr("shop/image.bin", bytes(6_000_000))
+            z.writestr("shop/src/sub/module.py", "pass")
+            z.writestr("shop/tests/check.py", "pass")
+            z.writestr("shop/vendor/example.py", "pass")
+            z.writestr("other/foreign.py", "pass")
+            link = zipfile.ZipInfo("shop/symlink.py")
+            link.create_system = 3
+            link.external_attr = 0o120777 << 16
+            z.writestr(link, "outside.py")
             z.writestr(
                 "shop/requirements.txt",
                 "flask\nrequests>=2",
                 compress_type=zipfile.ZIP_DEFLATED,
             )
-        page.get_by_label("Project ZIP").set_input_files(archive)
+        with page.expect_response(lambda r: r.url.endswith("/api/scan")) as pending:
+            page.get_by_label("Project ZIP").set_input_files(archive)
+        snapshot = pending.value.json()["snapshot"]
+        assert [f["path"] for f in snapshot["files"]] == ["src/sub/module.py"]
+        assert snapshot["excluded"] == {"test": 1, "vendor": 1}
+        assert snapshot["archiveHash"]
         visible("shop/requirements.txt")
         visible("OSV skipped")
         visible("2 packages imported")
+        click("ReachEngine")
+        visible("Recorded analysis")
+        visible("No findings match this selection.")
+        visible("Source ANALYZED")
         click("ChainMap")
         visible("2 inventory lines")
         page.wait_for_selector(".canvas canvas")
@@ -140,8 +163,12 @@ def check(page, url):
             if child:
                 manifest += f'dependencies=[{{name="{child}"}}]\n'
         (root / "uv.lock").write_text(manifest)
+        (root / "src/sub").mkdir(parents=True)
+        (root / "src/sub/module.py").write_text("pass")
         click("Repositories")
-        page.get_by_label("Alternate folder picker").set_input_files(root)
+        with page.expect_response(lambda r: r.url.endswith("/api/scan")) as pending:
+            page.get_by_label("Alternate folder picker").set_input_files(root)
+        assert pending.value.json()["snapshot"]["sourceDigest"] == snapshot["sourceDigest"]
         visible("3 packages imported")
         page.screenshot(path="import-check.png", full_page=True)
         click("ChainMap")

@@ -228,6 +228,14 @@ def enrich(row, record):
                     active = False
 
 
+def normalize_id(value):
+    value = value.strip()
+    prefix, sep, suffix = value.partition("-")
+    if prefix.upper() in ("CVE", "PYSEC", "GHSA") and sep:
+        return prefix.upper() + "-" + (suffix.lower() if prefix.upper() == "GHSA" else suffix)
+    return value
+
+
 def osv_records(client, component, records):
     """Fetch complete records for an exact PyPI coordinate, following OSV cursors."""
     query = {"package": {"ecosystem": "PyPI", "name": component["name"]},
@@ -240,7 +248,7 @@ def osv_records(client, component, records):
         if "results" in page or not isinstance(page.get("vulns", []), list):
             raise ValueError("Unexpected OSV query response")
         for record in page.get("vulns", []):
-            aid = record["id"]
+            aid = normalize_id(record["id"])
             if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", aid):
                 raise ValueError("Unexpected advisory ID from OSV")
             if record.get("withdrawn"):
@@ -251,6 +259,11 @@ def osv_records(client, component, records):
                 for a in record.get("affected", [])
             ):
                 raise ValueError("Incomplete or mismatched OSV record")
+            aliases = record.get("aliases", [])
+            if not isinstance(aliases, list):
+                raise ValueError("Invalid OSV aliases")
+            if not all(isinstance(x, str) for x in aliases):
+                raise ValueError("Invalid OSV alias")
             records[aid] = record
         token = page.get("next_page_token")
         if not token:
@@ -264,7 +277,7 @@ def osv_records(client, component, records):
 def component_rows(c, records):
     rows, groups = [], []
     for aid, record in records.items():
-        ids = {aid, *record.get("aliases", [])}
+        ids = {aid} | {normalize_id(x) for x in record.get("aliases", []) if x.strip()}
         members = {aid}
         for known, others in groups.copy():
             if ids & known:
@@ -278,7 +291,11 @@ def component_rows(c, records):
                    status="unknown", source="OSV", ranges=[], upgrade=None,
                    path=["OSV package match", records[aid].get("summary") or aid])
         for key in sorted(members):
-            enrich(row, records[key])
+            try:
+                enrich(row, records[key])
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                row["reasonCode"] = "ADVISORY_NOT_ENRICHED"
+                row["enrichmentError"] = f"{key}: {type(exc).__name__}"
         rows.append(row)
     return rows
 
@@ -300,6 +317,8 @@ def advisories(bom, client=None, progress=None):
             items = component_rows(component, records)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             return [], len(records), exc
+        if not error and any(row.get("enrichmentError") for row in items):
+            return items, len(records), ValueError("Malformed OSV details")
         if error:
             for row in items:
                 row["reasonCode"] = "ADVISORY_NOT_ENRICHED"
@@ -317,7 +336,7 @@ def advisories(bom, client=None, progress=None):
                 if error:
                     if not items and len(components) == 1 and isinstance(error, ValueError):
                         raise error
-                    reason = type(error).__name__
+                    reason = str(error)[:120] if isinstance(error, ValueError) else type(error).__name__
                     if isinstance(error, httpx.HTTPStatusError):
                         reason = f"HTTP {error.response.status_code}"
                     failures.append(dict(name=c["name"], version=c["version"],

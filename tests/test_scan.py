@@ -133,7 +133,7 @@ class ScanTests(unittest.TestCase):
         def respond(method, url, **kwargs):
             current = self.client.get(path).json()
             self.assertEqual(current["stage"], "osv")
-            self.assertEqual((current["parsed"], current["total"]), (1, 1))
+            self.assertEqual((current["selected"], current["total"]), (1, 1))
             self.assertEqual(self.client.post("/api/scan", json=self.body).status_code, 409)
             return httpx.Response(200, request=httpx.Request(method, url), json={})
 

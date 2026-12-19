@@ -73,3 +73,11 @@ class AnalysisTests(unittest.TestCase):
                 self.assertEqual(result["report"]["gate"], "review")
             self.assertEqual(client.get(url + "/call-graph").json(), [rows[0]["path"]])
 
+
+    def test_limit_diagnostics_do_not_copy_source(self):
+        data = analyze({"files": {"mod.py": "def show():\n    with open('secret-text'):\n        pass"}})
+        self.assertEqual(data["limitations"], [dict(file="mod.py", line=2, scope="mod.show", construct="With")])
+        self.assertNotIn("secret-text", json.dumps(data))
+        data = analyze({"files": {"mod.py": "pass\n" * 150}})
+        self.assertEqual(len(data["limitations"]), 100)
+        self.assertEqual(data["unsupported"], 150)

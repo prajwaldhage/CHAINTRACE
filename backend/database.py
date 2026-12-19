@@ -6,6 +6,8 @@ from collections import Counter
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from . import foundation
+
 ROOT = Path(__file__).resolve().parent
 
 SCHEMA = """
@@ -41,7 +43,7 @@ def record_revision(conn, data):
     }.get(source, "evidence")
     subject = data.get("manifestName") or source
     description = f"{report['project']} / {subject} / {report['base']} -> {report['head']}"
-    conn.execute(
+    cursor = conn.execute(
         """INSERT INTO revisions (
             scan_id, created, scan_description, project, revision, base_revision,
             source, scan_status, gate, component_count, unknown_count, exposed_count,
@@ -53,6 +55,7 @@ def record_revision(conn, data):
          counts["exposed"], counts["reachable"], counts["dormant"], counts["fixed"],
          len(report["rows"])),
     )
+    return cursor.lastrowid
 
 
 def initialize(conn, path, legacy):
@@ -84,12 +87,17 @@ def connect(directory, legacy=None):
     with closing(sqlite3.connect(path, timeout=10)) as conn, conn:
         conn.execute("PRAGMA foreign_keys=ON")
         initialize(conn, path, legacy)
+        foundation.migrate(conn)
+        conn.execute("""CREATE TABLE IF NOT EXISTS intelligence_cache(
+            key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL NOT NULL)""")
         yield conn
 
 
-def store(conn, data):
+def store(conn, data, rid=None):
     conn.execute(
         "INSERT OR IGNORE INTO scans(id,created,body) VALUES (?,?,?)",
         (data["id"], data["created"], json.dumps(data)),
     )
-    record_revision(conn, data)
+    revision = record_revision(conn, data)
+    if data.get('snapshot'):
+        foundation.finish(conn, data, revision, rid)

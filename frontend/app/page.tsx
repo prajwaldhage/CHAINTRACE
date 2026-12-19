@@ -29,9 +29,11 @@ import {
   Layers3,
   Route,
 } from "lucide-react";
+import { RunReports } from "./run-reports";
 import { Graph } from "./graph";
 import {
   api,
+  percentage,
   save,
   states,
   explain,
@@ -56,6 +58,7 @@ const pages = [
   "MergeGuard",
   "Evidence vault",
   "Copilot",
+  "ReachEngine",
 ];
 const icons = [
   LayoutDashboard,
@@ -69,6 +72,7 @@ const icons = [
   ShieldCheck,
   Archive,
   MessagesSquare,
+  Activity,
 ];
 const opt = { variant: "outline" as const };
 const badge = (s: string) => <span className={"tag state-" + s}>{s}</span>;
@@ -138,8 +142,10 @@ export default function Workspace() {
         const state = await api("scan-progress/" + token);
         if (closed || !state.stage) return;
         const progress = state.stage === "osv"
-          ? `Python files parsed: ${state.parsed}. OSV packages checked: ${state.processed}/${state.total}. Active records: ${state.records}. Failed lookups: ${state.failures}.`
-          : state.stage === "classification"
+          ? `Python files selected: ${state.selected}. OSV packages checked: ${state.processed}/${state.total}. Active records: ${state.records}. Failed lookups: ${state.failures}.`
+          : state.stage === "intelligence" ? "Checking FIRST EPSS and CISA KEV..."
+          : state.stage === "analysis" ? "Analyzing selected Python source."
+            : state.stage === "classification"
             ? `Reviewing evidence for ${state.findings} findings.`
             : state.stage === "source"
               ? `Checking source coverage for ${state.dependencies} dependencies.`
@@ -216,6 +222,8 @@ export default function Workspace() {
         setPending({ ...target, phase: "checking", token: progressToken, sources: Object.keys(python?.files ?? {}).length });
         const scan: Scan = await api("scan", {
           filename: selected.name.toLowerCase(), text, python, progressToken,
+          archiveHash: selected.archiveHash,
+          manifestPath: selected.webkitRelativePath.split("/").slice(1).join("/") || selected.name,
           project: name, commit: revisionName, baseline: baseId, online: true,
         });
         set(scan);
@@ -321,15 +329,27 @@ export default function Workspace() {
     f = rows[active],
     demo = data?.source === "Fictional demo",
     id = demo ? "demo" : data?.id;
+  const [origin, setOrigin] = useState<{available:boolean; run?: {scan:string; status:string; revision:number; id:string}; evidenceCount:number}>();
+  useEffect(() => {
+    if (!data?.snapshot) return;
+    let current = true;
+    const update = () => api("scans/" + data.id + "/provenance?summary=true")
+      .then(value => { if (current) setOrigin(value); })
+      .catch(() => { if (current) setOrigin(undefined); });
+    update();
+    const timer = setInterval(update, 60000);
+    return () => { current = false; clearInterval(timer); };
+  }, [data?.id]);
   const graph = useMemo(() => {
     if (tab === 4) {
-      const p =
-        (old
+      const record =
+        old
           ? data?.base.findings.find(
               (x) => x.id === f?.id && x.name === f?.name && x.version === f?.version,
             )
-          : f
-        )?.path || [];
+          : f;
+      const p = record?.source === "OSV" && record.reachability !== "static_path"
+        ? [] : record?.path || [];
       return {
         nodes: p.map((label, i) => ({ id: String(i), label })),
         edges: p.slice(1).map((_, i) => [String(i), String(i + 1)]),
@@ -416,7 +436,7 @@ export default function Workspace() {
               </small>
             </span>
             {badge(x.status)}
-            <b>{x.score ?? "—"}</b>
+            <b className="text-xs">{x.priority?.level ?? x.score ?? "Unrated"}</b>
           </button>
         ) : null,
       )}
@@ -442,6 +462,23 @@ export default function Workspace() {
         {f.reasonCode && <small style={{overflowWrap: "anywhere"}}>{f.reasonCode}</small>}
         {f.symbol && <small>{f.symbol} · {f.reachability} · {f.dataFlow}</small>}
         {f.rationale && <p>{f.rationale}</p>}
+        {f.analysisStatus === "reviewed" && <div>
+          <strong>Reviewer decision / {f.status}</strong>
+          <p>Automatic assessment: {f.dimensions?.automaticVerdict ?? "unrecorded"}. {f.dimensions?.automaticExplanation}</p>
+          {f.status === "dormant" && <p>No automated proof of unreachability was recorded.</p>}
+          {f.status === "exposed" && <p>No automated external-input chain was recorded.</p>}
+          <small>Reviewer scope: {f.dimensions?.review?.scope || "Unspecified"}</small>
+          <small>Assumptions: {f.dimensions?.review?.assumptions || "Unspecified"}</small>
+        </div>}
+        {f.dimensions?.conflictingReview && <p>Prior {f.dimensions.conflictingReview} review conflicts with current evidence and was withheld.</p>}
+        {f.dimensions?.flowStatus && <details>
+          <summary>Assessment limits</summary>
+          <p>{f.dimensions.scope}</p>
+          <small>Entry point: {f.dimensions.entryPointStatus}</small>
+          <small>Input assessment: {f.dimensions.flowStatus}</small>
+          <small>Negative reachability: {f.dimensions.negativeStatus}</small>
+        </details>}
+        {f.source === "OSV" && <small>{f.reachability === "static_path" ? "Static path" : "Package evidence only"}</small>}
         <div className="trail">
           {f.path.map((x, i) => (
             <div key={i}>
@@ -452,16 +489,43 @@ export default function Workspace() {
         </div>
         <div className="metrics">
           <span>
-            CVSS<b>{f.cvss ?? "—"}</b>
+            CVSS<b>{f.cvss ?? "Unavailable"}</b>
           </span>
           <span>
-            EPSS<b>{f.epss == null ? "—" : (f.epss * 100).toFixed(1) + "%"}</b>
+            EPSS<b>{f.epss != null ? percentage(f.epss) :
+              f.intelligence?.epssStatus === "NO_CVE_ASSIGNED" ? "No CVE" :
+              f.intelligence?.epssStatus === "API_ERROR" ? "Check failed" :
+              f.intelligence?.epssStatus === "NO_SCORE_AVAILABLE" ? "No score" : "Not checked"}</b>
           </span>
           <span>
-            KEV<b>{f.kev == null ? "—" : f.kev ? "Yes" : "No"}</b>
+            KEV<b>{f.kev != null ? (f.kev ? "Listed" : "Not listed") :
+              f.intelligence?.kevStatus === "UNKNOWN" ? "Check failed" :
+              f.intelligence?.kevStatus === "NO_CVE_ASSIGNED" ? "No CVE" : "Not checked"}</b>
           </span>
         </div>
+        {f.priority && <p><strong>{f.priority.level} review priority</strong> / {f.priority.factors.join(", ")}</p>}
+        {f.source === "OSV" && <>
+          <small>{f.symbol ? "Curated mapping" : "Affected operation not verified"} / {f.reachability === "static_path" ? "Static path recorded" : "Reachability analysis incomplete"}</small>
+          {f.intelligence?.cves.map(({cve,epss,kev}) => <div className="my-3" key={cve}>
+            <strong>{cve}</strong>
+            <small><a className="underline" href={"https://api.first.org/data/v1/epss?cve="+encodeURIComponent(cve)} target="_blank" rel="noreferrer">FIRST EPSS</a>
+              {epss.probability != null && epss.percentile != null
+                ? " " + percentage(epss.probability) + " / Percentile " + percentage(epss.percentile) + " / " + epss.date
+                : epss.status === "API_ERROR" ? " check failed" : " unavailable"}</small>
+            <small><a className="underline" href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noreferrer">CISA KEV</a>
+              {kev.status === "LISTED" ? " listed" : kev.status === "NOT_LISTED" ? " not listed" : " check failed"}
+              {kev.version && " / Catalog " + kev.version}</small>
+            {kev.entry && <p>{kev.entry.requiredAction} {kev.entry.dueDate}</p>}
+          </div>)}
+          {f.kev === false && <small>Absence from KEV does not rule out exploitation.</small>}
+        </>}
         <div className="actions">
+          {data.source === "OSV" && <Button {...opt} disabled={busy} onClick={() => run(async () => {
+            const updated: Scan = await api("scans/" + data.id + "/intelligence", {});
+            load(updated);
+            select(Math.max(0, updated.report.rows.findIndex(item => item.name === f.name && item.version === f.version && item.id === f.id)));
+            await refresh();
+          })}>Refresh Intelligence</Button>}
           <Button {...opt} onClick={() => navigate(4)}>
             Evidence paths
           </Button>
@@ -485,15 +549,16 @@ export default function Workspace() {
           CHAINTRACE
         </div>
         <nav>
-          {pages.map((p, i) => {
+          {[0,1,2,11,3,4,5,6,7,8,9,10].map(i => {
+            const p = pages[i];
             const Icon = icons[i];
             return (
               <div key={p}>
-                {[0, 3, 7].includes(i) && (
+                {[0, 11, 7].includes(i) && (
                   <small>
                     {i === 0
                       ? "WORKSPACE"
-                      : i === 3
+                      : i === 11
                         ? "ANALYSIS"
                         : "OPERATIONS"}
                   </small>
@@ -637,10 +702,29 @@ export default function Workspace() {
                   {data.source === "OSV" && !data.analysis?.parsed && (
                     <p>No parsed Python source in this revision. Upload the project ZIP to include source evidence. Hourly OSV checks reuse the saved evidence.</p>
                   )}
+                  {data.snapshot && origin?.run && origin.run.scan === data.id && (
+                    <details>
+                      <summary>Latest analysis event #{origin.run.revision} / {origin.run.status} / Source {origin.available ? "retained" : "unavailable"}</summary>
+                      <p>{data.snapshot.manifestPath} / {data.snapshot.bytes} source bytes / {origin.evidenceCount} evidence records</p>
+                      <p>Snapshot {data.snapshot.snapshotId.slice(0,16)} / Run {origin.run.id.slice(0,12)}</p>
+                      {Object.entries(data.snapshot.excluded).map(([key,n]) => <small key={key}>{key} excluded: {n} </small>)}
+                      {!origin.available && <p>Upload the repository again to analyze source for a new revision.</p>}
+                      {origin.available && <Button disabled={busy} onClick={() => run(async () => {
+                        load(await api("scans/" + data.id + "/reanalyze", {snapshotId: data.snapshot?.snapshotId}));
+                        await refresh();
+                      })}>Reanalyze retained source</Button>}
+                    </details>
+                  )}
                   {data.diagnostics && <details>
                     <summary>Source analysis · {data.diagnostics.parsed} files parsed · {data.diagnostics.classified} of {rows.length} classified</summary>
                     <p>{data.diagnostics.discovered} Python files found · {data.diagnostics.skipped} skipped · {data.diagnostics.dependencies} dependencies · {data.diagnostics.records} active OSV records</p>
-                    <p>{data.diagnostics.mapped} findings mapped · {data.diagnostics.checks} checked for reachability · {data.diagnostics.paths} with paths · {data.diagnostics.flows} with input checks</p>
+                    <p>{data.diagnostics.mapped} findings mapped · {data.diagnostics.checks} checked for reachability · {data.diagnostics.paths} with paths · {data.diagnostics.flows} with input provenance</p>
+                      {data.diagnostics.reviewerDecisions != null && <p>{data.diagnostics.reviewerDecisions} reviewer decisions</p>}
+                      {data.diagnostics.limitations?.map((x,i) => <p key={i} className="break-all">
+                        {x.file}:{x.line} / {x.scope} / Unsupported {x.construct}
+                      </p>)}
+                      {(data.diagnostics.unsupported ?? 0) > (data.diagnostics.limitations?.length ?? 0) &&
+                        <p>Some unsupported constructs have no saved locations.</p>}
                     {Object.entries(data.diagnostics.unknownReasons).map(([code, n]) =>
                       <p key={code} style={{overflowWrap: "anywhere"}}>{n} Unknown · {code}</p>)}
                     {data.lookupFailures?.map(x => <p key={x.name + "@" + x.version}>
@@ -746,7 +830,7 @@ export default function Workspace() {
                       </button>
                     </div>
                   )}
-                  <p>ZIP imports send Python files under the selected manifest directory to this ChainTrace server for static analysis. OSV receives only exact package names and versions, now and hourly.</p>
+                  <p>ZIP and folder imports send eligible Python files under the selected manifest directory to this ChainTrace server for static analysis and temporary retention (default 24 hours). OSV receives exact package names and versions. FIRST receives CVE IDs. CISA supplies its public catalog.</p>
                   <Importer
                     busy={busy || reading}
                     source={source}
@@ -898,6 +982,7 @@ export default function Workspace() {
               </div>
             </>
           )}
+          {tab === 11 && <RunReports key={data.id} scan={data.id} history={() => navigate(7)} />}
           {tab === 2 && (
             <ChainMap
               key={data.id}

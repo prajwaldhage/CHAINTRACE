@@ -120,7 +120,7 @@ export function Guide({
       data.source + " · " + data.id,
       f.name + " @ " + f.version + " · " + f.id,
       summary,
-      "Priority " + (f.score ?? "unscored"),
+      "Priority " + (f.priority?.level ?? f.score ?? "unscored"),
       meaning[f.status],
       candidate,
       "",
@@ -158,7 +158,7 @@ export function Guide({
         </Button>
       </div>
       <small>
-        {f.id} · {head} · {summary} · Priority {f.score ?? "unscored"}
+        {f.id} · {head} · {summary} · Priority {f.priority?.level ?? f.score ?? "unscored"}
       </small>
       <p>{meaning[f.status]}</p>
       <div className="split">

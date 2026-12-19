@@ -58,3 +58,38 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(main.revisions()[0]["unknownCount"], 1)
         self.assertEqual(main.revisions()[0]["reachableCount"], 1)
         self.assertEqual(self.client.post(self.url, json=dict(body, ids=[1])).status_code, 409)
+
+    def test_review_evidence_is_not_a_path(self):
+        original = self.scan["report"]["rows"][0]
+        for status in ["dormant", "exposed"]:
+            with self.subTest(status=status):
+                current = self.client.post("/api/scan", json=dict(
+                    filename="requirements.txt", text="jinja2==3.1.2", project=status,
+                    commit="test")).json()
+                response = self.client.post("/api/scans/"+current["id"]+"/categorize", json=dict(
+                    ids=[0], status=status, evidence="Separate review record", scope="Test boundary",
+                    assumptions="Local test only"))
+                response.raise_for_status()
+                reviewed = response.json()
+                row = next(r for r in reviewed["report"]["rows"] if r["status"] == status)
+                self.assertEqual(row["path"], original["path"])
+                self.assertEqual(row["dimensions"]["automaticVerdict"], "unknown")
+                self.assertEqual(row["dimensions"]["review"]["scope"], "Test boundary")
+                self.assertEqual(row["dimensions"]["negativeStatus"], "NOT_RUN")
+                self.assertEqual(reviewed["diagnostics"]["reviewerDecisions"], 1)
+                self.assertEqual(reviewed["diagnostics"]["automaticVerdicts"], {"unknown": 2})
+                self.assertEqual(self.client.get("/api/scans/"+reviewed["id"]+"/call-graph").json(), [])
+                detail = main.provenance(reviewed["id"])
+                self.assertEqual(detail["run"]["status"], "PARTIAL")
+                evidence = next(e for e in detail["evidence"] if e["kind"]=="review")
+                self.assertEqual(evidence["details"]["verification"], "asserted")
+                self.assertEqual(evidence["details"]["decision"]["sourceScan"], current["id"])
+
+    def test_conflicting_review_is_withheld(self):
+        for reason in ("ADVISORY_NOT_ENRICHED", "ANALYSIS_ERROR", "ANALYSIS_TIMEOUT", "STATIC_PATH_FOUND"):
+            item = dict(status="reachable" if reason=="STATIC_PATH_FOUND" else "unknown",
+                        reasonCode=reason, reachability="static_path" if reason=="STATIC_PATH_FOUND" else "not_checked")
+            for status in ("dormant", "fixed"):
+                main.apply_review(item, dict(status=status, evidence="Old review"))
+                self.assertEqual(item["reasonCode"], reason)
+                self.assertEqual(item["dimensions"]["conflictingReview"], status)
