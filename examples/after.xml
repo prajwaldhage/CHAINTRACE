@@ -1,0 +1,1 @@
+<testsuite><testcase classname="Store" name="import"/><testcase classname="Store" name="view"><failure message="fixture regression"/></testcase></testsuite>

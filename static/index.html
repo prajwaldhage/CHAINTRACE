@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+<title>CHAINTRACE • Release review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f9;color:#192444;font:15px/1.5 "Segoe UI",sans-serif}
+header,section,.line,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#101d38;color:white;padding:19px 5%}header b{letter-spacing:2px}svg{width:34px}main{max-width:1250px;margin:auto;padding:38px 5%}
+h1,h2,p{margin:0 0 10px}h1{font-size:32px;letter-spacing:-1px}h2{font-size:19px}small,label{color:#566586}small{font:13px Consolas,monospace}button,select,input{font:inherit;border:1px solid #d9dfed;border-radius:8px;background:white;color:inherit;padding:9px 13px;max-width:100%}button,select{cursor:pointer}button:hover,.active{background:#e9efff;color:#2149ac}button.primary{background:#345ce6;color:white;border-color:#345ce6}
+.push{margin-left:auto}article,dialog{border:1px solid #dfe4ef;border-radius:15px;background:white;padding:23px;min-width:0;overflow-wrap:anywhere}dialog{width:480px;color:inherit}dialog::backdrop{background:#0c163680}label{display:block;margin:17px 0}input{display:block;margin-top:6px;width:100%}
+section{margin:24px 0}section article{flex:1;min-width:128px;padding:16px 20px;border-top:3px solid currentColor}strong{display:block;font-size:30px}
+.exposed,.block{color:#c53550}.reachable,.review{color:#aa5800}.unknown{color:#7358be}.dormant{color:#3866ad}.fixed,.pass{color:#067659}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:18px;margin-bottom:18px}
+.row{display:grid;grid-template-columns:2fr 1fr .45fr;text-align:left;width:100%;align-items:center;border:none;border-top:1px solid #edf0f6;border-radius:0;padding:14px 8px;gap:5px;overflow-wrap:anywhere}
+.row b:last-child{text-align:right}.row small{display:block;margin-top:4px}.badge{padding:6px 12px;border-radius:6px;background:#fff;font-weight:650;text-transform:uppercase;font-size:13px;letter-spacing:1px}
+.node{margin:0 0 0 10px;padding:9px 15px;background:#f1f5ff;border-radius:7px;font:14px Consolas,monospace}.node+.node:before{content:'↓';position:absolute;margin:-29px 0 0 3px;color:#5676de}.node+.node{margin-top:19px}
+aside{background:#142649;color:white;border-radius:14px;padding:20px 24px}aside span{color:#7af1d8}hr{border:0;border-top:1px solid #e3e8f1;margin:20px 0}nav{margin-top:16px}#detail p{margin:12px 0}#history button{display:block;width:100%;margin:6px 0}
+@media(max-width:800px){.grid{grid-template-columns:1fr}main{padding:24px 4%}article{padding:14px}.row{font-size:14px}header .push{display:none}}
+</style>
+<header><svg viewBox="0 0 36 36" fill="none" stroke="#6df0ce" stroke-width="4"><path d="M22 13l-6-6a7 7 0 00-10 10l6 6M14 23l6 6a7 7 0 0010-10l-6-6M12 12l12 12"/></svg><b>CHAINTRACE</b><span class=push>Local workspace</span><button class=primary onclick="openBox()">Import evidence</button></header>
+<main><div class=line><div><small id=source></small><h1>Release review</h1><div id=repo></div></div><button class=push onclick="loadDemo()">Load demo</button><button onclick="showHistory()">History</button></div>
+<section id=stats></section><aside id=gate></aside><br>
+<div class=grid><article><div class=line><h2>Risk Court</h2><select class=push id=filter aria-label="Filter findings" onchange="list()"></select></div><br><div id=queue></div></article><article id=detail></article></div>
+<article><h2>Evidence vault</h2>Export this review or convert pinned Python requirements to a CycloneDX inventory.
+<nav><button onclick="save(report,'review')">Review JSON</button><button onclick="sarif()">SARIF</button><button onclick="vex()">Draft OpenVEX</button><button onclick="$('pins').click()">Build SBOM</button><input hidden style="display:none" type=file id=pins onchange="sbom(this)"></nav></article>
+<dialog id=box><button class=push style="float:right" onclick="$('box').close()">Close</button><h2>Compare snapshots</h2>Use the JSON format in base.json and head.json. Reviews are stored locally.
+<label>Base revision<input type=file id=base accept=".json"></label><label>Head revision<input type=file id=head accept=".json"></label><button class=primary onclick="compare()">Compare & save</button></dialog>
+<dialog id=archive><button style="float:right" onclick="$('archive').close()">Close</button><h2>Recent reviews</h2><div id=history></div></dialog>
+</main><script src="/static/app.js"></script><script src="/static/extras.js"></script></html>
