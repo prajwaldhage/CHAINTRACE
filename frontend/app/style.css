@@ -1233,7 +1233,7 @@ details.border-t small {
   border-radius: 10px;
   background: #f8f7f4;
 }
-.guide label:has(:checked) {
+.guide label:has(input:checked) {
   background: var(--mint);
 }
 .guide label input {
@@ -1252,7 +1252,7 @@ details.border-t small {
   color: var(--accent);
   font-weight: 640;
 }
-.guide label:has(:checked) {
+.guide label:has(input:checked) {
   color: var(--accent);
 }
 .canvas {

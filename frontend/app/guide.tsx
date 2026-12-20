@@ -1,8 +1,18 @@
 "use client";
 import { useState } from "react";
-import { Download, Route, ClipboardCheck } from "lucide-react";
+import { Download, Route, ClipboardCheck, Terminal, Copy } from "lucide-react";
 import { Button } from "./button";
 import { Row, Scan } from "./model";
+import { evidenceLane } from "./paths";
+import {
+  detectManager,
+  managers,
+  parentsOf,
+  planText,
+  remediation,
+  type Manager,
+} from "./remediation";
+import "./assistance.css";
 
 const meaning: Record<string, string> = {
   exposed:
@@ -48,18 +58,19 @@ export function Guide({
   }
   const { project, head, base } = data.report;
   const name = normalize(f.name);
-  const component = data.bom?.components.find(
-    (c) => normalize(c.name) === name && c.version === f.version,
-  );
-  const parents = component
-    ? data
-        .bom!.dependencies.filter((d) => d.dependsOn.includes(component.purl))
-        .map((d) => d.ref)
-    : [];
-  const path =
-    (data.source !== "OSV" || !!f.symbol) &&
-    ["reachable", "exposed"].includes(f.status) &&
-    f.path.length > 1;
+  const parents = parentsOf(data, f);
+  const path = evidenceLane(data, "Head", f).steps.length > 1;
+  const [manager, chooseManager] = useState<Manager>(() => detectManager(data));
+  const [copied, setCopied] = useState("");
+  const plan = remediation(data, f, manager);
+  async function copy(command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(command);
+    } catch {
+      setCopied("unavailable");
+    }
+  }
   const evidence = path ? "Reported path" : "Evidence notes";
   const fixed = f.status === "fixed";
   const candidate = fixed
@@ -130,6 +141,9 @@ export function Guide({
       "Parents",
       ...(parents.length ? parents : ["No parent link supplied."]),
       "",
+      "Terminal guide / " + managers[manager],
+      planText(plan),
+      "",
       "Manual review",
       ...steps.map((s, i) => i + 1 + ". " + s),
       "",
@@ -158,7 +172,8 @@ export function Guide({
         </Button>
       </div>
       <small>
-        {f.id} · {head} · {summary} · Priority {f.priority?.level ?? f.score ?? "unscored"}
+        {f.id} · {head} · {summary} · Priority{" "}
+        {f.priority?.level ?? f.score ?? "unscored"}
       </small>
       <p>{meaning[f.status]}</p>
       <div className="split">
@@ -222,6 +237,66 @@ export function Guide({
           </ol>
         </div>
       </div>
+      <hr />
+      <section className="terminalGuide">
+        <div className="line">
+          <h2 className="flex items-center gap-2">
+            <Terminal />
+            Terminal guide
+          </h2>
+          {data.source !== "Fictional demo" && (
+            <label>
+              Package manager
+              <select
+                value={manager}
+                onChange={(e) => {
+                  chooseManager(e.target.value as Manager);
+                  setCopied("");
+                }}
+              >
+                {Object.entries(managers).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <small>
+          {data.snapshot?.manifestPath ||
+            data.manifestName ||
+            "Manifest unavailable"}{" "}
+          &middot; Review commands individually. ChainTrace does not execute
+          them.
+        </small>
+        <ol>
+          {plan.map(({ title, note, commands }, i) => (
+            <li key={i}>
+              <strong>{title}</strong>
+              <p>{note}</p>
+              {commands.map((command) => (
+                <div className="command" key={command}>
+                  <pre>{command}</pre>
+                  <button
+                    type="button"
+                    aria-label={"Copy " + command}
+                    onClick={() => copy(command)}
+                  >
+                    <Copy />
+                    {copied === command ? "Copied" : "Copy"}
+                  </button>
+                </div>
+              ))}
+            </li>
+          ))}
+        </ol>
+        {copied === "unavailable" && (
+          <p role="status">
+            Clipboard unavailable. Select the command text to copy it.
+          </p>
+        )}
+      </section>
       <hr />
       <div className="line">
         <h2 className="flex items-center gap-2">

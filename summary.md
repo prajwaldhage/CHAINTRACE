@@ -155,8 +155,11 @@ The original design included an experimental Docker-based test runner. After the
 3. Inspect a reported path when supported by the evidence. Otherwise, review the available notes and uncertainty.
 4. Check any declared parent packages and the candidate version. If no candidate was supplied, consult the maintainer’s guidance.
 5. Follow status-specific manual steps covering applicability, dependency constraints, release notes, compatibility, tests and rollout.
-6. Record four self-reported checks covering the environment, constraints, test results and fresh deployment evidence.
-7. Download a text guide containing the evidence, recommended actions and current checklist state.
+6. In **Terminal guide**, confirm the manager used by the actual checkout. Inspect the current dependency before applying a candidate on a branch. For an SBOM or ambiguous manifest, choose the manager explicitly. Each block has a copy button. ChainTrace never executes the commands.
+7. Record four self-reported checks covering the environment, constraints, test results and fresh deployment evidence.
+8. Download a text guide containing the evidence, terminal steps, recommended actions and current checklist state.
+
+Command references are available for [pip install](https://pip.pypa.io/en/stable/cli/pip_install/), [uv locking and syncing](https://docs.astral.sh/uv/concepts/projects/sync/) and [Poetry update](https://python-poetry.org/docs/cli/#update).
 
 Checklist progress is scoped to the browser, review, package, advisory and version. Switching findings keeps their progress separate. Resetting a checklist or completing every item leaves the stored verdict and merge gate unchanged.
 
@@ -179,6 +182,8 @@ The database and local signing key are unencrypted. The key is created on first 
 | `POST /api/simulate` | Calculate a hypothetical review without saving it |
 | `POST /api/remediate` | Compare uploaded JUnit results. The historical route name remains |
 | `POST /api/summary` | Request an optional local Ollama summary |
+| `GET /api/copilot/config` | Check whether Gemini is configured for this connection |
+| `POST /api/copilot/gemini` | Explicitly request a cloud answer about a saved scan |
 
 A signed passport binds the exported review to the local signing key. A modified payload fails verification. A valid signature cannot establish whether an upstream claim was accurate. Review draft exports before sharing them.
 
@@ -186,8 +191,19 @@ A signed passport binds the exported review to the local signing key. A modified
 
 - **WatchTower.** [backend/watch.py](backend/watch.py) reads a baseline and monitors a local head snapshot for changes. While running, it compares each new snapshot to the previous one. The dashboard refreshes history every 30 seconds. The watcher must be started separately.
 - **GitHub Actions.** [The workflow](.github/workflows/chaintrace.yml) runs tests and the frontend build. Its PR gate expects `release.json` on both revisions, runs the base revision’s engine and uploads a review artifact when available. No GitHub run was performed.
-- **Copilot.** Local rules answer common questions. The optional model action sends the selected evidence and question to Ollama at `127.0.0.1:11434`. The default model is `llama3.2:3b`. No model is bundled. Generated text cannot change a verdict.
+- **Copilot.** Open [Repository chat](http://localhost:3000/#Copilot). **Send** answers questions locally using the current scan, inventory, advisory aliases, verdicts and saved paths. Ask "Which packages have the most findings?", choose a finding and ask "How do I fix it with pip?" Follow-up questions use the current selection. The tab retains up to 40 turns in memory for the current conversation. Switching scans isolates the conversation. Clear chat or reload to discard it.
+- **Optional model.** **Ask local model** sends the question, up to three previous turns and a bounded set of scan evidence to Ollama. Native runs use the local loopback address. Docker Compose uses `host.docker.internal:11434`. The model defaults to `llama3.2:3b` and can be set with `CHAINTRACE_MODEL`. No model is bundled. If Ollama is unavailable the app shows a local scan answer. The assistant has no shell access and cannot alter a verdict. Review generated answers against the saved evidence.
 - **Docker.** [Dockerfile](Dockerfile) builds the frontend and packages the Python service. [compose.yaml](compose.yaml) maps the service to loopback port 8790 and stores data in a named volume. Docker and Ollama were unavailable for live validation.
+
+### Optional Gemini answers in Copilot
+
+**Send** stays local. Questions such as "what is meant by unknown finds" use the saved report to explain the verdict and summarize the reasons. **Ask local model** still uses Ollama.
+
+1. Create a [Gemini API key](https://aistudio.google.com/apikey) and check model access and billing.
+2. Set `GEMINI_API_KEY` in the root `.env` for Docker Compose. The backend uses the [Google Gen AI SDK](https://ai.google.dev/gemini-api/docs/quickstart). Override `CHAINTRACE_GEMINI_MODEL` to change the default `gemini-3.5-flash-lite`.
+3. Run `docker compose up -d` at the repository root and refresh [Copilot](http://localhost:3000/#Copilot). For a native run, set the same environment variables in the process launching the backend, restart the server and access it through localhost.
+4. **Ask Gemini** appears when a backend key is present. It sends the current question, up to three previous Gemini turns and selected report data to Gemini. The report may include project and revision identifiers, dependency names, advisory IDs, file paths and analysis notes. The app excludes source snapshots and earlier local-only chat messages. Review your data-sharing policy before using it. The key stays on the server. Keep this local dashboard behind the default loopback binding.
+5. If Gemini is unavailable or rejects the request, the UI shows the local answer with a notice. To disable cloud requests, remove the key from the backend environment and restart it.
 
 ## Step 12 — Build, test and package the release
 

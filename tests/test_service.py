@@ -118,6 +118,74 @@ class Service(unittest.TestCase):
                 503,
             )
 
+    def test_repository_chat(self):
+        history = [
+            {"question": str(i), "answer": "prior turn " + str(i) * 700}
+            for i in range(45)
+        ]
+        with patch("backend.main.httpx.Client") as client:
+            session = client.return_value.__enter__.return_value
+            session.post.return_value.raise_for_status.return_value.json.return_value = {
+                "response": "Saved scan summary"
+            }
+            res = self.post("summary", id="demo", question="How many findings?", history=history)
+            self.assertEqual(res.json()["text"], "Saved scan summary")
+            context = json.loads(session.post.call_args.kwargs["json"]["prompt"])
+            self.assertEqual(context["history"], history[-40:])
+            self.assertEqual(context["total_findings"], sum(context["verdict_counts"].values()))
+            self.assertEqual(context["revision"]["project"], "demo / storefront")
+            self.assertNotIn("finding", context)
+            self.assertNotIn("snippets", context)
+            session.post.return_value.raise_for_status.return_value.json.return_value = {}
+            self.assertEqual(self.post("summary", id="demo", question="Status?").status_code, 503)
+            session.post.reset_mock()
+            for extra in ({"question": " "}, {"history": ["invalid"]},
+                          {"name": "missing", "advisory": "missing"}):
+                result = self.post("summary", id="demo", **{"question": "Why?", **extra})
+                self.assertEqual(result.status_code, 422)
+            session.post.assert_not_called()
+
+    def test_cloud_requires_backend_key_and_local_connection(self):
+        local = TestClient(main.app, client=("127.0.0.1", 5544))
+        with patch.dict("os.environ", GEMINI_API_KEY="", CHAINTRACE_DOCKER="0"), \
+                patch("backend.main.genai.Client") as upstream:
+            self.assertEqual(local.get("/api/copilot/config").json(), {"gemini": False})
+            self.assertEqual(local.post("/api/copilot/gemini", json={}).status_code, 503)
+            upstream.assert_not_called()
+        with patch.dict("os.environ", GEMINI_API_KEY="test-only", CHAINTRACE_DOCKER="0"):
+            lan = TestClient(main.app, client=("192.168.1.5", 5544))
+            self.assertEqual(lan.get("/api/copilot/config").json(), {"gemini": False})
+            self.assertEqual(lan.post("/api/copilot/gemini", json={}).status_code, 503)
+
+    def test_gemini_uses_responses_and_only_saved_evidence(self):
+        with patch.dict("os.environ", GEMINI_API_KEY="test-only", CHAINTRACE_DOCKER="1",
+                        CHAINTRACE_GEMINI_MODEL="test-model"), patch("backend.main.genai.Client") as client:
+            self.assertEqual(self.client.get("/api/copilot/config").json(), {"gemini": True})
+            generate = client.return_value.__enter__.return_value.models.generate_content
+            generate.return_value = main.genai_types.GenerateContentResponse(
+                candidates=[{"finish_reason": "STOP", "content": {"parts": [{"text": "Explained"}]}}])
+            args = dict(id="demo", question="what is meant by unknown finds", finding="untrusted")
+            self.assertEqual(self.post("copilot/gemini", **args).json(), {"text": "Explained"})
+            self.assertEqual(client.call_args.kwargs["api_key"], "test-only")
+            payload = generate.call_args.kwargs
+            self.assertEqual(payload["model"], "test-model")
+            self.assertEqual(payload["config"].system_instruction, main.COPILOT_INSTRUCTIONS)
+            evidence = json.loads(payload["contents"])
+            self.assertEqual(evidence["question"], args["question"])
+            self.assertNotIn("finding", evidence)
+            self.assertNotIn("snippets", evidence)
+            self.assertNotIn("test-only", payload["contents"])
+            self.assertIn("unknown", evidence["verdict_counts"])
+            generate.return_value = main.genai_types.GenerateContentResponse(candidates=[])
+            self.assertEqual(self.post("copilot/gemini", **args).status_code, 502)
+            for code in (400, 403, 404, 429, 500):
+                generate.side_effect = main.genai_errors.APIError(code, {"message": "test-only"})
+                res = self.post("copilot/gemini", **args)
+                self.assertEqual(res.status_code, 429 if code == 429 else 502)
+                self.assertNotIn("test-only", res.text)
+            generate.side_effect = httpx.ConnectTimeout("test-only")
+            self.assertEqual(self.post("copilot/gemini", **args).status_code, 502)
+
     def test_export(self):
         for key in ["vex", "sarif", "dependencies", "findings", "call-graph"]:
             self.assertTrue(self.client.get("/api/scans/demo/" + key).json())

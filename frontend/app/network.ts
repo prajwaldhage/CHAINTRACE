@@ -44,7 +44,7 @@ export type Vertex = SimulationNodeDatum & {
   text: string;
 };
 export type Edge = { source: Vertex; target: Vertex; dashed: boolean };
-const coordinate = (name: string, version: string) =>
+export const coordinate = (name: string, version: string) =>
   name.toLowerCase().replace(/[-_.]+/g, "-") + "@" + version;
 export function network(data: Scan) {
   const vertices = new Map<string, Vertex>();

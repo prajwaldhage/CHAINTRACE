@@ -2,7 +2,7 @@
 import type { Manifest } from "./archive";
 import { Importer, type Source } from "./importer";
 import { ChainMap } from "./chainmap";
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Activity,
   LoaderCircle,
@@ -33,19 +33,20 @@ import {
 import { CodeBlock } from "./code-block";
 import { Mark, Orbit } from "./ornaments";
 import { RunReports } from "./run-reports";
-import { Graph } from "./graph";
+import { EvidencePaths } from "./evidence-paths";
 import {
   api,
   percentage,
   save,
   states,
-  explain,
   type Scan,
   type Entry,
   type Row,
   type Report,
 } from "./model";
 import { LiveStatus, FindingReview } from "./live";
+import { Copilot } from "./copilot";
+import type { Turn } from "./repository-chat";
 import { Guide } from "./guide";
 import { Button } from "./button";
 
@@ -168,13 +169,11 @@ export default function Workspace() {
     [head, b] = useState<File>(),
     [before, c] = useState<File>(),
     [after, d] = useState<File>();
+  const [chat, setChat] = useState<{scan:string; turns:Turn[]}>();
   const [witness, witnessText] = useState(""),
-    [assistant, answer] = useState("");
-  const [question, ask] = useState("Why this verdict?"),
     [sim, projected] = useState<Report>(),
     [action, edit] = useState("upgrade"),
-    [test, result] = useState<any>(),
-    [old, flip] = useState(false);
+    [test, result] = useState<any>();
   const tab = data === empty && ![0, 1, 7].includes(requested) ? 0 : requested;
   const [source, setSource] = useState<Source>();
   const [reading, readingState] = useState(false);
@@ -269,10 +268,8 @@ export default function Workspace() {
   }
   function select(i: number) {
     pick(i);
-    answer("");
     witnessText("");
     projected(undefined);
-    flip(false);
   }
   function load(s: Scan) {
     clearManifest();
@@ -344,23 +341,6 @@ export default function Workspace() {
     const timer = setInterval(update, 60000);
     return () => { current = false; clearInterval(timer); };
   }, [data?.id]);
-  const graph = useMemo(() => {
-    if (tab === 4) {
-      const record =
-        old
-          ? data?.base.findings.find(
-              (x) => x.id === f?.id && x.name === f?.name && x.version === f?.version,
-            )
-          : f;
-      const p = record?.source === "OSV" && record.reachability !== "static_path"
-        ? [] : record?.path || [];
-      return {
-        nodes: p.map((label, i) => ({ id: String(i), label })),
-        edges: p.slice(1).map((_, i) => [String(i), String(i + 1)]),
-      };
-    }
-    return { nodes: [], edges: [] };
-  }, [tab, data, old, f]);
   if (!data || !r) return <main>{error || "Loading release evidence…"}</main>;
   const awake = rows.filter((x) => x.awake);
   const parentDir = (f: Manifest) =>
@@ -1016,35 +996,14 @@ export default function Workspace() {
             />
           )}
           {tab === 4 && (
-            <article>
-              <div className="line">
-                <h2>Reported evidence sequence</h2>
-                {tab === 4 && rows.length > 0 && picker}
-              </div>
-              {tab === 4 && (
-                <div className="actions">
-                  {["Base", "Head"].map((k, i) => (
-                    <Button
-                      key={k}
-                      variant={old === (i === 0) ? "default" : "outline"}
-                      onClick={() => flip(i === 0)}
-                    >
-                      {k}
-                    </Button>
-                  ))}
-                  {demo && active === 0 && (
-                    <CodeBlock>{data.snippets?.[old ? 0 : 1]}</CodeBlock>
-                  )}
-                </div>
-              )}
-              {graph.nodes.length ? (
-                <Graph {...graph} />
-              ) : (
-                <p>No graph supplied for this revision.</p>
-              )}
-            </article>
+            <EvidencePaths key={data.id} data={data} history={history} active={active} onFinding={select} />
           )}
-          {[5, 6, 10].includes(tab) && (
+          {tab === 10 && (
+            <Copilot key={data.id} data={data} active={active} select={select}
+              open={navigate} turns={chat?.scan===data.id ? chat.turns : []}
+              save={turns=>setChat({scan:data.id,turns})} />
+          )}
+          {[5, 6].includes(tab) && (
             <article>
               {f ? (
                 <>
@@ -1114,57 +1073,15 @@ export default function Workspace() {
                       data={data}
                       f={f}
                       open={() => {
-                        flip(false);
                         navigate(4);
                       }}
                     />
                   )}
-                  {tab === 10 && (
-                    <>
-                      <h2>Evidence assistant</h2>
-                      <p>
-                        Local rule-based answers about verdicts, changes,
-                        priority and fixes.
-                      </p>
-                      <input
-                        aria-label="Question"
-                        value={question}
-                        onChange={(e) => {
-                          ask(e.target.value);
-                          answer("");
-                        }}
-                      />
-                      <p className="answer">{explain(f, question)}</p>
-                      <p>
-                        Optional local AI summary sends this finding and your
-                        question to Ollama on this computer. Generated text
-                        cannot change a verdict.
-                      </p>
-                      <Button
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () =>
-                            answer(
-                              (
-                                await api("summary", {
-                                  id,
-                                  name: f.name,
-                                  advisory: f.id, version: f.version,
-                                  question,
-                                })
-                              ).text,
-                            ),
-                          )
-                        }
-                      >
-                        Ask local model
-                      </Button>
-                      {assistant && <p className="answer">{assistant}</p>}
-                    </>
-                  )}
                 </>
               ) : (
-                <p>No finding selected.</p>
+                <p>{tab===6 && !rows.length
+                  ? "This revision has no recorded findings. Select a scanned revision in WatchTower to generate a finding-specific guide."
+                  : "No finding selected."}</p>
               )}
             </article>
           )}

@@ -55,7 +55,7 @@ export type Scan = {
   base: { findings: Row[] };
   notes?: string[];
   lookupFailures?: {name: string; version: string; code: string; reason: string}[];
-  snapshot?: { snapshotId: string; manifestPath: string; bytes: number; excluded: Record<string,number> };
+  snapshot?: { repositoryId?: string; snapshotId: string; manifestPath: string; bytes: number; excluded: Record<string,number> };
   analysis?: { parsed: number };
   diagnostics?: {
     discovered: number; parsed: number; skipped: number; dependencies: number;

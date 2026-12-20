@@ -5,7 +5,7 @@ if (!(Test-Path .venv/Scripts/python.exe)) {
     uv venv --python 3.12
     if ($LASTEXITCODE) { throw 'Virtual environment setup failed' }
 }
-if (!(Test-Path .venv/Lib/site-packages/nodejs_wheel/node.exe) -or !(Test-Path .venv/Lib/site-packages/cvss) -or $Rebuild) {
+if (!(Test-Path .venv/Lib/site-packages/nodejs_wheel/node.exe) -or !(Test-Path .venv/Lib/site-packages/cvss) -or !(Test-Path .venv/Lib/site-packages/google/genai) -or $Rebuild) {
     uv pip install --link-mode copy -r requirements-dev.txt
     if ($LASTEXITCODE) { throw 'Dependency installation failed' }
 }
