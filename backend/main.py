@@ -94,12 +94,8 @@ def allowed_host(authority: str) -> bool:
         port.isascii() and port.isdigit() and len(port) <= 5 and 0 < int(port) <= 65535
     ):
         return False
-    configured = {
-        value.strip().lower().rstrip(".")
-        for value in os.getenv("CHAINTRACE_ALLOWED_HOSTS", "").split(",")
-        if value.strip()
-    }
-    if host.lower().rstrip(".") in configured:
+    render_hostname = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip().lower().rstrip(".")
+    if render_hostname and host.lower().rstrip(".") == render_hostname:
         return True
     if host.lower() in {"localhost", "testserver"}:
         return True
