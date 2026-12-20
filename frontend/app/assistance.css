@@ -1,0 +1,281 @@
+.terminalGuide label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.terminalGuide label select {
+  margin: 0;
+  width: auto;
+}
+.terminalGuide > small {
+  margin: 10px 0 18px;
+}
+.terminalGuide ol {
+  counter-reset: stages;
+}
+.terminalGuide li {
+  position: relative;
+  padding: 5px 0 16px 45px;
+  counter-increment: stages;
+}
+.terminalGuide li:before {
+  content: counter(stages);
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: var(--accent);
+  background: var(--mint);
+  border-radius: 50%;
+  width: 31px;
+  height: 31px;
+  display: grid;
+  place-items: center;
+  font-weight: 620;
+}
+.terminalGuide li p {
+  font-size: 13px;
+  margin: 6px 0 12px;
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #2d312e;
+  border-radius: 12px;
+  padding: 8px 10px 8px 16px;
+  margin: 6px 0;
+}
+.command pre {
+  flex: 1;
+  background: none;
+  color: #f8eedc;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  user-select: all;
+  white-space: pre-wrap;
+}
+.command button,
+.copilot h2,
+.chatContext,
+.chatActions,
+.response b,
+.chatLinks button,
+.chatLinks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.command button {
+  color: white;
+  background: #404843;
+  font-size: 12px;
+  padding: 7px 9px;
+}
+.command button:hover {
+  background: #515f57;
+}
+.command button:focus-visible {
+  outline-color: white;
+}
+.command svg,
+.chatLinks svg {
+  width: 14px;
+  height: 14px;
+}
+.chatContext {
+  margin: 16px 0 0;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  gap: 14px;
+  border-radius: 14px;
+  background: var(--paper);
+}
+.chatContext > div {
+  margin-right: auto;
+}
+.chatContext select {
+  max-width: min(100%, 420px);
+}
+.chatContext small {
+  font-size: 12px;
+}
+.messages {
+  position: relative;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  max-height: clamp(240px, calc(100dvh - 620px), 620px);
+  margin: 10px 0;
+}
+.chatIntro {
+  text-align: center;
+  padding: 34px 12px;
+}
+.chatIntro > svg {
+  width: 54px;
+  height: 54px;
+  color: var(--accent);
+  background: var(--mint);
+  padding: 13px;
+  border-radius: 18px;
+}
+.chatIntro h3 {
+  font-size: 24px;
+  margin: 13px auto 10px;
+}
+.chatIntro p {
+  white-space: pre-line;
+  line-height: 1.9;
+  margin: 9px auto;
+  color: var(--ink);
+}
+.chatTurn {
+  padding: 12px 6px 14px 0;
+}
+.chatTurn + .chatTurn {
+  border-top: 1px solid var(--line);
+}
+.question,
+.response {
+  border-radius: 16px;
+  padding: 14px 18px;
+  width: fit-content;
+  max-width: 92%;
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+.question {
+  background: #fbe7dc;
+  margin-left: auto;
+  border-bottom-right-radius: 4px;
+}
+.response {
+  background: #edf7f4;
+  margin-top: 16px;
+  border-top-left-radius: 4px;
+}
+.response b {
+  color: var(--accent);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.response small {
+  margin-bottom: 8px;
+  color: #8a461d;
+}
+.chatLinks {
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.chatLinks button {
+  padding: 7px 10px;
+  font-size: 12px;
+  background: white;
+  color: var(--accent);
+}
+.chatLinks button:hover {
+  box-shadow: var(--shadow);
+  text-decoration: underline;
+}
+.chatActions {
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.copilot > .chatActions button {
+  border-radius: 20px;
+  background: white;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  padding: 8px 12px;
+}
+.copilot > .chatActions button:hover {
+  background: var(--mint);
+  color: var(--accent);
+}
+.composer {
+  border: 1px solid #c8c4bb;
+  padding: 12px;
+  margin: 14px 0 10px;
+  border-radius: 16px;
+}
+.composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--mint);
+}
+.composer textarea {
+  margin: 0;
+  border: 0;
+  min-height: 56px;
+  padding: 4px 6px 8px;
+  box-shadow: none;
+  resize: vertical;
+  font-size: 14px;
+  outline: none;
+}
+.composer .chatActions {
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+@media (max-width: 640px) {
+  .terminalGuide li {
+    padding-left: 0;
+  }
+  .terminalGuide li > strong {
+    display: block;
+    padding-left: 41px;
+    min-height: 29px;
+  }
+  .command {
+    padding-left: 10px;
+  }
+  .command button {
+    font-size: 11px;
+    padding: 7px;
+    gap: 5px;
+  }
+  .messages {
+    max-height: 40dvh;
+  }
+  .chatContext {
+    gap: 9px;
+  }
+  .response,
+  .question {
+    max-width: 100%;
+    padding: 12px;
+    font-size: 13px;
+  }
+  .chatTurn {
+    padding-right: 0;
+  }
+  .composer .actionBtn {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+
+.cloudSetup,
+#cloudDisclosure {
+  display: block;
+  margin-bottom: 9px;
+  border-radius: 10px;
+  background: var(--paper);
+  padding: 9px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.cloudSetup summary {
+  padding: 0;
+  font-weight: 560;
+  color: var(--accent);
+}
+.cloudSetup p {
+  margin: 7px 0;
+}
+.cloudSetup summary::after {
+  margin: 4px 6px;
+}

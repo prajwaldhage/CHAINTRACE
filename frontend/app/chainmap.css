@@ -1,0 +1,500 @@
+﻿.cm {
+  --base: var(--card);
+  --surface: #f8f6f2;
+  --wash: var(--mint);
+  background: var(--base);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  min-width: 0;
+  font-size: 13px;
+}
+.cm[data-theme="dark"] {
+  color-scheme: dark;
+  --base: #232826;
+  --surface: #303733;
+  --ink: #fbf8f1;
+  --muted: #c4c9c3;
+  --line: #47534e;
+  --accent: #92ded2;
+  --wash: #244c45;
+}
+.cm:fullscreen {
+  overflow: auto;
+  border-radius: 0;
+}
+.cm small,
+.cm p,
+.cm code {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.cm p {
+  margin: 10px 0 16px;
+}
+.cm button {
+  color: inherit;
+  transition:
+    background 0.16s,
+    color 0.16s;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.cm button:hover,
+.cm button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--wash);
+}
+.cm :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.cm button:disabled {
+  opacity: 0.4;
+}
+.cm button[aria-label] {
+  display: inline-grid;
+  place-items: center;
+  width: 33px;
+  height: 33px;
+}
+.cm svg {
+  color: inherit;
+  width: 16px;
+  height: 16px;
+}
+.cmBar,
+.cmSearch,
+.cmLine,
+.cmTools,
+.cmLegend,
+.cmLegend span,
+.cmCaption,
+.cmMeta,
+.cmIndex button,
+.cmFinding button,
+.cm .neighbors button,
+.cm .depPath button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.cmLine {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.cmBar {
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.cmBar select,
+.cmSearch,
+.cmBar > button {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+  min-height: 37px;
+}
+.cmBar > button {
+  min-width: 37px;
+}
+.cmSearch {
+  padding: 0 12px;
+  color: var(--muted);
+  flex: 1 1 215px;
+}
+.cmSearch input[type="search"],
+.cmPrefs input[type="range"] {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  color: var(--ink);
+  accent-color: var(--accent);
+}
+.cmSearch input::placeholder {
+  color: var(--muted);
+}
+.cmBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 292px;
+  --height: clamp(510px, 62vh, 790px);
+}
+.cm:fullscreen .cmBody {
+  --height: calc(100dvh - 135px);
+}
+.cmStage {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cm .canvas {
+  border: none;
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: var(--height);
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  background: var(--surface);
+  isolation: isolate;
+}
+.cm canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+.cm canvas:active {
+  cursor: grabbing;
+}
+.cmTools,
+.cmPrefs,
+.cmTip {
+  position: absolute;
+  background: var(--base);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 24px #3828131a;
+  border-radius: 11px;
+}
+.cmTools {
+  top: 15px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px;
+  gap: 1px;
+  max-width: calc(100% - 12px);
+}
+.cmTools button:nth-child(5),
+.cmTools button:nth-child(8) {
+  margin-left: 5px;
+}
+.cmTools button[aria-label] {
+  flex: 1 1 33px;
+  min-width: 25px;
+}
+.cmTip {
+  pointer-events: none;
+  padding: 9px 13px;
+  white-space: pre-line;
+  max-width: 220px;
+  overflow-wrap: anywhere;
+  z-index: 2;
+}
+.cmTip::first-line {
+  font-weight: 650;
+}
+.cmPrefs {
+  z-index: 3;
+  right: 12px;
+  top: 68px;
+  width: min(245px, 92%);
+  max-height: calc(100% - 85px);
+  overflow: auto;
+  padding: 12px 16px;
+}
+.cmPrefs label {
+  font-weight: 500;
+  font-size: 12px;
+  margin: 9px 0;
+}
+.cmPrefs output {
+  float: right;
+  color: var(--accent);
+}
+.cmPrefs input[type="range"] {
+  margin-top: 3px;
+}
+.cmEmpty {
+  position: absolute;
+  inset: 45% 0 auto;
+  text-align: center;
+}
+.cmCaption {
+  position: absolute;
+  bottom: 15px;
+  left: 18px;
+  font-size: 12px;
+  pointer-events: none;
+  color: var(--muted);
+}
+.cmLegend {
+  flex-wrap: wrap;
+  padding: 13px 17px;
+  gap: 9px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+}
+.cmLegend span {
+  gap: 6px;
+}
+.cm i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.cmSide {
+  padding: 20px;
+  overflow: auto;
+  max-height: calc(var(--height) + 55px);
+  border-left: 1px solid var(--line);
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.cmSide > .cmLine:first-child {
+  color: var(--accent);
+}
+.cmSide > .cmLine:first-child small {
+  font-size: 10px;
+  letter-spacing: 1.4px;
+  font-weight: 700;
+  color: inherit;
+}
+.cmSide h2 {
+  margin: 7px 0 3px;
+  font-size: 21px;
+}
+.cmNumbers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 16px 0 22px;
+  padding: 12px 0;
+}
+.cmNumbers div {
+  padding-left: 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.cmNumbers div + div {
+  border-left: 1px solid var(--line);
+}
+.cmNumbers strong {
+  font-family: var(--serif);
+  display: block;
+  color: var(--ink);
+  font-size: 24px;
+  line-height: 1.25;
+}
+.cmIndex button {
+  padding: 9px 4px;
+  width: 100%;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  text-align: left;
+}
+.cmIndex code {
+  font-size: 11px;
+}
+.cmIndex span {
+  margin-left: auto;
+  border-radius: 6px;
+  background: var(--surface);
+  min-width: 21px;
+  text-align: center;
+  font-size: 11px;
+}
+.cmIndex svg {
+  width: 13px;
+  color: var(--muted);
+}
+.cmMeta {
+  margin: 12px 0;
+}
+.cmMeta span,
+.cm .cmAction {
+  background: var(--surface);
+  padding: 5px 9px;
+  border-radius: 7px;
+  color: var(--accent);
+  font-size: 12px;
+}
+.cm .cmAction {
+  width: 100%;
+  background: var(--wash);
+  padding: 8px;
+  font-weight: 600;
+}
+.cm .depPath,
+.cmFinding {
+  background: var(--surface);
+  border-radius: 10px;
+  margin: 14px 0;
+  padding: 12px;
+}
+.cm .depPath button,
+.cmFinding button,
+.cm .neighbors button {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 5px 0;
+  border: none;
+  background: transparent;
+  justify-content: space-between;
+  width: 100%;
+  text-align: left;
+}
+.cm .depPath button {
+  justify-content: flex-start;
+}
+.cm .neighbors {
+  margin: 10px 0;
+  display: block;
+}
+.cm .neighbors b,
+.cmFinding small,
+.cmFooter > small {
+  display: block;
+}
+.cmFinding strong i {
+  margin-right: 6px;
+}
+.cmFinding p {
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+.cmFinding small:last-of-type {
+  margin-bottom: 9px;
+}
+.cm details {
+  margin: 12px 0;
+}
+.cm summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.cmFooter {
+  padding: 15px 20px;
+  border-top: 1px solid var(--line);
+}
+.cm .packageList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+  max-height: 140px;
+  overflow: auto;
+}
+.cm .packageList button {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cm .packageList button:hover,
+.cm .packageList button[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--accent);
+}
+.cmFooter > small {
+  margin: 4px 0;
+}
+@media (max-width: 1100px) {
+  .cmBody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cmSide {
+    max-height: none;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .cm:fullscreen .cmBody {
+    --height: 60dvh;
+  }
+}
+@media (max-width: 620px) {
+  .cmBar {
+    gap: 6px;
+    padding: 10px;
+  }
+  .cmBar select {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    padding: 7px;
+  }
+  .cmSearch {
+    flex-basis: 100%;
+  }
+  .cmBody {
+    --height: 415px;
+  }
+  .cmTools button[aria-label] {
+    min-width: 23px;
+  }
+  .cmTools button:nth-child(5),
+  .cmTools button:nth-child(8) {
+    margin: 0;
+  }
+  .cmLegend {
+    padding: 10px 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm button {
+    transition: none;
+  }
+}
+
+.cmBar select {
+  appearance: auto;
+  padding: 7px 10px;
+}
+.cm .cmTools,
+.cm .cmPrefs,
+.cm .cmTip {
+  background: color-mix(in srgb, var(--base) 94%, transparent);
+  border-radius: 14px;
+}
+.cm .cmTools button {
+  border-radius: 9px;
+}
+.cm .cmPrefs label {
+  color: var(--ink);
+}
+.cm .cmSide {
+  animation: reveal 0.25s ease-out;
+  scrollbar-width: thin;
+}
+.cm .cmIndex button {
+  padding: 12px 7px;
+}
+.cm .cmIndex button:hover {
+  border-color: transparent;
+}
+.cm .cmAction,
+.cm .cmFinding,
+.cm .depPath {
+  border-radius: 12px;
+}
+.cm .cmFinding code,
+.cm .depPath button {
+  font: 12px/1.55 var(--mono);
+}
+.cm .neighbors b {
+  display: block;
+  margin: 12px 0 6px;
+}
+.cmSearch:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

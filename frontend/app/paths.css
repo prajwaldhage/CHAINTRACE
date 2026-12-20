@@ -1,0 +1,367 @@
+.epTop,
+.epLine,
+.epBar,
+.epToggle,
+.epLegend,
+.epTools,
+.epCompare,
+.epMessage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.epTop,
+.epBar {
+  justify-content: space-between;
+}
+.epTop h2 {
+  font-size: 20px;
+}
+.epTop select {
+  max-width: min(100%, 520px);
+}
+.epRevisions {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  margin: 20px 0;
+}
+.epRevision,
+.epCompare {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  padding: 16px 18px;
+  min-width: 0;
+}
+.epRevision[data-side="Base"] {
+  --tint: #fdf1e9;
+  --border: #dc9977;
+  --label: #a44d29;
+}
+.epRevision[data-side="Head"],
+.epCompare {
+  --tint: #edf8f5;
+  --border: #70b9b3;
+  --label: #196961;
+}
+.epRevision:hover,
+.epCompare:hover,
+.epRevision[aria-pressed="true"],
+.epCompare[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--border);
+}
+.epRevision[aria-pressed="true"],
+.epCompare[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.epRevision .epLine:first-child {
+  font-weight: 670;
+  color: var(--label);
+  margin-bottom: 12px;
+}
+.epRevision .epLine:first-child code {
+  margin-left: auto;
+  font-size: 11px;
+}
+.epRevision .epLine {
+  gap: 7px;
+}
+.epRevision .epLine small {
+  font-weight: 490;
+}
+.epCompare {
+  flex-direction: column;
+  justify-content: center;
+  color: var(--label);
+  font-size: 13px;
+}
+.epMessage {
+  font-size: 13px;
+  margin: 10px 0 14px;
+}
+.epPanel {
+  border: 1px solid var(--line);
+  border-radius: var(--round);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.epBar {
+  padding: 12px 18px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
+}
+.epBar svg {
+  color: var(--accent);
+}
+.epToggle {
+  padding: 4px;
+  background: var(--paper);
+  border-radius: 12px;
+  gap: 3px;
+}
+.epToggle button {
+  font-size: 12px;
+  padding: 7px 12px;
+}
+.epToggle button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 1px 4px #634c3426;
+}
+.epGraph {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 285px;
+  --panel-height: clamp(395px, 45vh, 640px);
+  background: white;
+}
+.epGraph:fullscreen {
+  overflow: auto;
+  --panel-height: 100dvh;
+}
+.epStage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  position: relative;
+  min-width: 0;
+  height: var(--panel-height);
+  background:
+    radial-gradient(circle, #50473621 0.8px, transparent 1px) center/22px 22px,
+    radial-gradient(ellipse at 43% 48%, #e6f3ef, #faf9f5 75%);
+}
+.epCanvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.epCanvas:active {
+  cursor: grabbing;
+}
+.epTools {
+  justify-self: center;
+  background: #fffffffa;
+  box-shadow: 0 4px 18px #41221014;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  gap: 1px;
+  margin: 15px 0 0;
+  padding: 4px;
+}
+.epTools button {
+  padding: 9px;
+  display: grid;
+  place-items: center;
+}
+.epTools button:hover,
+.epTools button[aria-pressed="true"] {
+  background: var(--mint);
+  color: var(--accent);
+}
+.epTools svg {
+  width: 16px;
+  height: 16px;
+}
+.epStage > small {
+  position: absolute;
+  top: 50%;
+  justify-self: center;
+}
+.epLegend {
+  padding: 12px 18px;
+  gap: 14px;
+  font-size: 12px;
+  font-weight: 620;
+}
+.epLegend small {
+  margin-left: auto;
+  font-weight: 500;
+}
+.epLegend span:before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.epInspector {
+  border-left: 1px solid var(--line);
+  padding: 19px;
+  max-height: var(--panel-height);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.epInspector h3,
+.epDetails h3 {
+  margin: 0;
+  font-size: 20px;
+}
+.epInspector p {
+  font-size: 13px;
+  margin: 10px 0 18px;
+}
+.epInspector section {
+  margin-top: 18px;
+}
+.epInspector b {
+  display: block;
+  font-size: 12px;
+  padding-bottom: 8px;
+}
+.epStep {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 22px minmax(0, 1fr);
+  width: 100%;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding: 12px 5px;
+  border-radius: 0;
+}
+.epStep code,
+.epFocus code {
+  font-size: 12px;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.epStep span {
+  text-align: center;
+  font: 620 12px var(--mono);
+}
+.epStep[aria-pressed="true"],
+.epStep:hover {
+  background: var(--paper);
+  border-radius: 9px;
+}
+.epFocus {
+  background: var(--mint);
+  padding: 12px;
+  margin-top: 10px;
+  border-radius: 12px;
+}
+.epFocus code {
+  display: block;
+  margin: 5px 0;
+}
+.epNote {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+.epDetails {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  margin-top: 18px;
+  gap: 15px;
+}
+.epDetails .epLine {
+  justify-content: space-between;
+  margin-bottom: 13px;
+}
+.epDetails small {
+  margin: 6px 0;
+}
+.epDetails p {
+  font-size: 13px;
+}
+@media (max-width: 1130px) {
+  .epGraph {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .epGraph:fullscreen {
+    --panel-height: 70dvh;
+  }
+  .epInspector {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    max-height: 360px;
+  }
+  .epStep {
+    padding: 10px 5px;
+  }
+}
+@media (max-width: 720px) {
+  .epRevisions {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .epCompare {
+    grid-column: 1/-1;
+    flex-direction: row;
+    padding: 10px;
+  }
+  .epRevision {
+    padding: 12px;
+  }
+  .epRevision .epLine:first-child code {
+    width: 100%;
+    margin-left: 0;
+  }
+  .epTop select {
+    width: 100%;
+  }
+  .epBar {
+    padding: 12px;
+  }
+  .epToggle button {
+    padding: 7px 10px;
+  }
+  .epStage {
+    height: 460px;
+  }
+  .epLegend {
+    gap: 8px;
+    padding: 12px;
+  }
+  .epInspector {
+    padding: 15px;
+  }
+}
+
+.epBaseline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0 0;
+  color: var(--muted);
+}
+.epBaseline select {
+  margin: 0;
+  width: auto;
+  max-width: min(100%, 365px);
+}
+.epBaseline small {
+  font-weight: 450;
+}
+.epBaseline [role="alert"] {
+  margin: 0;
+  padding: 9px 12px;
+}
+.epStep code {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.epStep code::first-line {
+  font-weight: 550;
+}
+
+.epWarning {
+  font-size: 13px;
+  padding: 9px 12px;
+  color: #774917;
+  background: #fff3d9;
+  border-radius: 10px;
+}
+.epLegend .epDiff:before {
+  background: var(--amber);
+}
+.epStep[data-difference="true"] {
+  background: #fff0c4;
+}

@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!frontend/
+!frontend/app/
+!frontend/app/**
+!frontend/package*.json
+!frontend/tsconfig.json
+!frontend/*.mjs
+!frontend/tailwind.config.js
+!backend/
+!backend/*.py
+!examples/
+!examples/uv.lock
+!requirements.txt
+!head.json
+!base.json

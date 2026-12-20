@@ -1,0 +1,146 @@
+/* Repository inputs and revision comparisons. Keep native file pickers focusable. */
+.fileChoices,
+.selection b {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fileChoices {
+  margin: 15px 0;
+}
+.fileChoices label,
+.fileChoices > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  background: #faf7f3;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  flex: 1;
+  gap: 8px;
+  margin: 0;
+  min-width: 120px;
+  font: 580 13px/1.45 var(--sans);
+  padding: 16px 10px;
+  cursor: pointer;
+  transition:
+    background var(--hover),
+    border-color var(--hover);
+}
+.fileChoices svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+.fileChoices label:hover,
+.fileChoices > button:hover,
+.fileChoices label:focus-within {
+  border-color: var(--teal);
+  background: var(--mint);
+}
+.fileChoices label:focus-within,
+.alternate:focus-within {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.fileChoices .locked {
+  opacity: 0.6;
+  cursor: wait;
+}
+.fileChoices input[type="file"],
+.alternate input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+  padding: 0;
+}
+.drop-zone {
+  padding: 28px 18px;
+  text-align: center;
+  border-radius: var(--round);
+  background: #f0f9f6;
+  border: 1px dashed #80b2a9;
+  transition:
+    background var(--hover),
+    border-color var(--hover);
+}
+.drop-zone svg {
+  display: block;
+  margin: auto;
+  width: 44px;
+  height: 44px;
+  background: white;
+  border-radius: 50%;
+  padding: 10px;
+  color: var(--accent);
+  box-shadow: var(--shadow);
+}
+.drop-zone h3 {
+  margin-top: 12px;
+}
+.drop-zone p {
+  font-size: 12px;
+  margin: 5px 0;
+}
+.drop-zone.drag-over {
+  background: #d0eee7;
+  border-color: var(--accent);
+}
+.importer > .line {
+  margin: 16px 0;
+  color: var(--accent);
+}
+.alternate {
+  position: relative;
+  display: inline-block;
+  cursor: pointer;
+  margin: 15px 0;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.importer > small {
+  margin: 12px 0;
+}
+.hint {
+  font-weight: 430;
+  margin-top: 4px;
+}
+.selection {
+  padding: 16px;
+  margin: 16px 0;
+  border-radius: 14px;
+  background: var(--mint);
+  color: #17554c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.selection button:not(.primaryBtn) {
+  background: white;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.selection button:not(.primaryBtn):hover {
+  border-color: var(--accent);
+}
+.selection.saved {
+  background: #faf2e7;
+  color: #52473d;
+}
+.saved button {
+  margin: 6px 6px 0 0;
+}
+.selection small {
+  margin-top: 6px;
+}
+.selection [role="status"] {
+  color: var(--accent);
+  font-weight: 600;
+}

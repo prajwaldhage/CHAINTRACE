@@ -1,0 +1,31 @@
+{
+  "name": "chaintrace-ui",
+  "private": true,
+  "scripts": {
+    "build": "next build --webpack"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "latest",
+    "@zip.js/zip.js": "^2.27.0",
+    "class-variance-authority": "latest",
+    "clsx": "latest",
+    "cytoscape": "^3",
+    "d3-force": "^3.0.1",
+    "lucide-react": "latest",
+    "next": "^16",
+    "react": "^19",
+    "react-dom": "^19",
+    "tailwind-merge": "latest"
+  },
+  "devDependencies": {
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^24",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "autoprefixer": "^10",
+    "postcss": "^8",
+    "prettier": "^3.10.3",
+    "tailwindcss": "^3.4",
+    "typescript": "^5"
+  }
+}
