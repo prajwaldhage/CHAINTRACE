@@ -24,6 +24,11 @@ class Service(unittest.TestCase):
     def post(self, url, **data):
         return self.client.post("/api/" + url, json=data)
 
+    def test_health(self):
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+
     def test_lan_hosts(self):
         for host in ("192.168.137.1:8795", "10.1.2.3", "172.31.0.1", "169.254.1.2"):
             result = self.client.get("/api/scans", headers={"host": host})

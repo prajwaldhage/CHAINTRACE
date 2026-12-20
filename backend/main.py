@@ -957,6 +957,11 @@ def blast_radius():
     return {"packages": result_packages, "findings": []}
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "ok"}
+
+
 # Register the dashboard after all API routes.
 dashboard = ROOT / "frontend" / "out"
 if dashboard.is_dir():
