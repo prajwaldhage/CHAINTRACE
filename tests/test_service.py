@@ -32,6 +32,19 @@ class Service(unittest.TestCase):
             result = self.client.get("/", headers={"host": host})
             self.assertEqual(result.status_code, 400, host)
 
+    def test_configured_public_host_and_https_origin(self):
+        hostname = "chaintrace.onrender.com"
+        with patch.dict("os.environ", CHAINTRACE_ALLOWED_HOSTS=hostname):
+            self.assertTrue(main.allowed_host(hostname))
+            self.assertTrue(main.allowed_host(hostname + ":443"))
+            self.assertFalse(main.allowed_host("other.onrender.com"))
+            response = self.client.post(
+                "/api/scan",
+                headers={"host": hostname, "origin": "https://" + hostname},
+                json={},
+            )
+            self.assertEqual(response.status_code, 422)
+
     def test_unversioned(self):
         with patch("backend.main.advisories", return_value={"rows": [], "truncated": False}) as lookup:
             data = self.post(
