@@ -13,6 +13,7 @@ from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from threading import Lock
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from google import genai
@@ -93,6 +94,13 @@ def allowed_host(authority: str) -> bool:
         port.isascii() and port.isdigit() and len(port) <= 5 and 0 < int(port) <= 65535
     ):
         return False
+    configured = {
+        value.strip().lower().rstrip(".")
+        for value in os.getenv("CHAINTRACE_ALLOWED_HOSTS", "").split(",")
+        if value.strip()
+    }
+    if host.lower().rstrip(".") in configured:
+        return True
     if host.lower() in {"localhost", "testserver"}:
         return True
     try:
@@ -109,8 +117,16 @@ async def limits(request: Request, call_next):
         return JSONResponse({"detail": "Invalid host header"}, 400)
     if request.method == "POST":
         origin = request.headers.get("origin")
-        if origin and origin != "http://" + request.headers.get("host", ""):
-            return JSONResponse({"detail": "Origin denied"}, 403)
+        if origin:
+            parsed_origin = urlsplit(origin)
+            if (
+                parsed_origin.scheme not in ("http", "https")
+                or parsed_origin.netloc.lower() != request.headers.get("host", "").lower()
+                or parsed_origin.path
+                or parsed_origin.query
+                or parsed_origin.fragment
+            ):
+                return JSONResponse({"detail": "Origin denied"}, 403)
         if not request.headers.get("content-type", "").startswith("application/json"):
             return JSONResponse({"detail": "JSON only"}, 415)
         length = request.headers.get("content-length", "")
